@@ -35,10 +35,11 @@ public final class ParamStormTab {
     private final TableRowSorter<ResultsTableModel> sorter = new TableRowSorter<>(tableModel);
     private final FilterState filter = new FilterState();
 
-    private final JButton startButton = new JButton("Start Fuzz");
+    private final AccentButton startButton = new AccentButton("Start Fuzz", true);
+    private final AccentButton clearButton = new AccentButton("Clear", false);
     private final JCheckBox onlyFlagged = new JCheckBox("Only HIT / OUTLIER");
     private final JProgressBar progress = new JProgressBar(0, 100);
-    private final JLabel statsLabel = new JLabel();
+    private final StatsBar statsBar = new StatsBar();
     private final JLabel countLabel = new JLabel();
     private final JButton requestChip = new JButton();
     private final JComboBox<String> statusCombo = new JComboBox<>(new String[]{"All", "2xx", "3xx", "4xx", "5xx"});
@@ -83,6 +84,17 @@ public final class ParamStormTab {
         return root;
     }
 
+    /**
+     * Áp theme của Burp rồi cài lại renderer của mình.
+     * Bắt buộc theo thứ tự này: applyThemeToComponent ghi đè cell renderer,
+     * nên nếu cài renderer trước thì bảng/list sẽ rơi về renderer mặc định.
+     */
+    public void applyTheme() {
+        api.userInterface().applyThemeToComponent(root);
+        installRenderers();
+        requestsPanel.installRenderer();
+    }
+
     // ---------------------------------------------------------------- toolbar
 
     private JPanel buildToolbar() {
@@ -90,15 +102,23 @@ public final class ParamStormTab {
         bar.setLayout(new BoxLayout(bar, BoxLayout.X_AXIS));
         bar.setBorder(BorderFactory.createEmptyBorder(8, 10, 8, 10));
 
-        JLabel title = new JLabel("<html>Param<font color='#E8641C'>Storm</font></html>");
-        title.setFont(title.getFont().deriveFont(Font.BOLD, 13f));
+        // Burp tắt render HTML trong JLabel, nên ghép 2 label thay vì dùng <font>.
+        JLabel titlePlain = new JLabel("Param");
+        titlePlain.setFont(titlePlain.getFont().deriveFont(Font.BOLD, 13f));
+        JLabel titleAccent = new JLabel("Storm");
+        titleAccent.setFont(titleAccent.getFont().deriveFont(Font.BOLD, 13f));
+        titleAccent.setForeground(Palette.ACCENT);
+
+        JPanel title = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        title.setOpaque(false);
+        title.add(titlePlain);
+        title.add(titleAccent);
         title.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createMatteBorder(0, 0, 0, 1, Palette.BORDER),
                 BorderFactory.createEmptyBorder(0, 0, 0, 10)));
 
         startButton.addActionListener(e -> startFuzz());
-        JButton clear = new JButton("Clear");
-        clear.addActionListener(e -> clearResults());
+        clearButton.addActionListener(e -> clearResults());
         onlyFlagged.addActionListener(e -> {
             filter.onlyFlagged = onlyFlagged.isSelected();
             applyFilter();
@@ -112,13 +132,13 @@ public final class ParamStormTab {
         bar.add(Box.createHorizontalStrut(10));
         bar.add(startButton);
         bar.add(Box.createHorizontalStrut(8));
-        bar.add(clear);
+        bar.add(clearButton);
         bar.add(Box.createHorizontalStrut(8));
         bar.add(onlyFlagged);
         bar.add(Box.createHorizontalGlue());
         bar.add(progress);
         bar.add(Box.createHorizontalStrut(10));
-        bar.add(statsLabel);
+        bar.add(statsBar);
         return bar;
     }
 
@@ -227,16 +247,17 @@ public final class ParamStormTab {
         hidden.setMaxWidth(0);
         hidden.setPreferredWidth(0);
 
-        column(ResultsTableModel.COL_INDEX, 44).setCellRenderer(new CellRenderers.Index());
+        column(ResultsTableModel.COL_INDEX, 44);
         column(ResultsTableModel.COL_REQ, 190);
         column(ResultsTableModel.COL_PARAM, 60);
         column(ResultsTableModel.COL_PAYLOAD, 190);
-        column(ResultsTableModel.COL_STATUS, 62).setCellRenderer(new CellRenderers.Status());
-        column(ResultsTableModel.COL_LENGTH, 78).setCellRenderer(new CellRenderers.Number());
-        column(ResultsTableModel.COL_WORDS, 62).setCellRenderer(new CellRenderers.Number());
-        column(ResultsTableModel.COL_DIFF, 108).setCellRenderer(new CellRenderers.Diff());
-        column(ResultsTableModel.COL_TIME, 74).setCellRenderer(new CellRenderers.Number());
-        column(ResultsTableModel.COL_FLAG, 84).setCellRenderer(new CellRenderers.FlagTag());
+        column(ResultsTableModel.COL_STATUS, 62);
+        column(ResultsTableModel.COL_LENGTH, 78);
+        column(ResultsTableModel.COL_WORDS, 62);
+        column(ResultsTableModel.COL_DIFF, 108);
+        column(ResultsTableModel.COL_TIME, 74);
+        column(ResultsTableModel.COL_FLAG, 84);
+        installRenderers();
 
         table.getSelectionModel().addListSelectionListener(e -> {
             if (!e.getValueIsAdjusting()) {
@@ -250,6 +271,24 @@ public final class ParamStormTab {
         TableColumn c = table.getColumnModel().getColumn(index);
         c.setPreferredWidth(width);
         return c;
+    }
+
+    /** Renderer màu cho các cột đặc thù; gọi lại sau khi theme của Burp chạy. */
+    private void installRenderers() {
+        table.getColumnModel().getColumn(ResultsTableModel.COL_INDEX)
+                .setCellRenderer(new CellRenderers.Index());
+        table.getColumnModel().getColumn(ResultsTableModel.COL_STATUS)
+                .setCellRenderer(new CellRenderers.Status());
+        table.getColumnModel().getColumn(ResultsTableModel.COL_LENGTH)
+                .setCellRenderer(new CellRenderers.Number());
+        table.getColumnModel().getColumn(ResultsTableModel.COL_WORDS)
+                .setCellRenderer(new CellRenderers.Number());
+        table.getColumnModel().getColumn(ResultsTableModel.COL_DIFF)
+                .setCellRenderer(new CellRenderers.Diff());
+        table.getColumnModel().getColumn(ResultsTableModel.COL_TIME)
+                .setCellRenderer(new CellRenderers.Number());
+        table.getColumnModel().getColumn(ResultsTableModel.COL_FLAG)
+                .setCellRenderer(new CellRenderers.FlagTag());
     }
 
     // ------------------------------------------------------------- filtering
@@ -315,11 +354,7 @@ public final class ParamStormTab {
             totalTime += r.timeMs();
         }
         long avg = visible == 0 ? 0 : totalTime / visible;
-        statsLabel.setText(String.format(
-                "<html>Done: <b>%d</b> &middot; <font color='#1A7F37'>%d hit</font>"
-                        + " &middot; <font color='#6F42C1'>%d outlier</font>"
-                        + " &middot; <font color='#C0392B'>%d err</font> &middot; avg %d ms</html>",
-                visible, hits, outliers, errors, avg));
+        statsBar.update(visible, hits, outliers, errors, avg);
         countLabel.setText(visible + " results");
     }
 
@@ -409,6 +444,94 @@ public final class ParamStormTab {
                 startButton.setText("Start Fuzz");
             });
         }, "paramstorm-fuzz").start();
+    }
+
+    /** Nút tự vẽ nền để giữ được màu kể cả sau khi theme của Burp chạy. */
+    private static final class AccentButton extends JButton {
+
+        private final boolean primary;
+
+        AccentButton(String text, boolean primary) {
+            super(text);
+            this.primary = primary;
+            setContentAreaFilled(false);
+            setBorderPainted(false);
+            setFocusPainted(false);
+            setOpaque(false);
+            setBorder(BorderFactory.createEmptyBorder(7, 13, 7, 13));
+            setFont(getFont().deriveFont(Font.BOLD));
+            setForeground(primary ? Color.WHITE : Palette.ACCENT);
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+
+            Color base = primary ? Palette.ACCENT : Palette.ACCENT_SOFT;
+            if (!isEnabled()) {
+                base = Palette.MUTE;
+            } else if (getModel().isPressed()) {
+                base = base.darker();
+            } else if (getModel().isRollover()) {
+                base = primary ? Palette.ACCENT.brighter() : Palette.ACCENT_SOFT.brighter();
+            }
+
+            g2.setColor(base);
+            g2.fillRoundRect(0, 0, getWidth(), getHeight(), 3, 3);
+            if (!primary) {
+                g2.setColor(Palette.ACCENT);
+                g2.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 3, 3);
+            }
+            g2.dispose();
+            super.paintComponent(g);
+        }
+    }
+
+    /** Thống kê nhiều màu, ghép từ các JLabel (Burp tắt HTML trong label). */
+    private static final class StatsBar extends JPanel {
+
+        private final JLabel done = new JLabel();
+        private final JLabel hit = new JLabel();
+        private final JLabel outlier = new JLabel();
+        private final JLabel err = new JLabel();
+        private final JLabel avg = new JLabel();
+
+        StatsBar() {
+            super(new FlowLayout(FlowLayout.RIGHT, 0, 0));
+            setOpaque(false);
+            done.setFont(done.getFont().deriveFont(Font.BOLD));
+            hit.setForeground(Palette.STATUS_2XX);
+            outlier.setForeground(Palette.OUT_FG);
+            err.setForeground(Palette.ERR_TEXT);
+            avg.setForeground(Palette.DIM);
+
+            add(new JLabel("Done: "));
+            add(done);
+            add(separator());
+            add(hit);
+            add(separator());
+            add(outlier);
+            add(separator());
+            add(err);
+            add(separator());
+            add(avg);
+        }
+
+        private JLabel separator() {
+            JLabel dot = new JLabel(" · ");
+            dot.setForeground(Palette.MUTE);
+            return dot;
+        }
+
+        void update(int total, int hits, int outliers, int errors, long avgMs) {
+            done.setText(String.valueOf(total));
+            hit.setText(hits + " hit");
+            outlier.setText(outliers + " outlier");
+            err.setText(errors + " err");
+            avg.setText("avg " + avgMs + " ms");
+        }
     }
 
     /** Trạng thái lọc; 4 chiều kết hợp bằng AND. */

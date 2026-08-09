@@ -27,6 +27,7 @@ final class Palette {
     static final Color SEL_TEXT = new Color(0x12294A);
     static final Color HEADER = new Color(0xEDEEF0);
     static final Color ACCENT = new Color(0xE8641C);
+    static final Color ACCENT_SOFT = new Color(0xFBE9DC);   // nền nút phụ
     static final Color BUTTON = new Color(0xFBFBFB);
     static final Color BUTTON_HOVER = new Color(0xEFEFF0);
     static final Color FIELD = new Color(0xFFFFFF);

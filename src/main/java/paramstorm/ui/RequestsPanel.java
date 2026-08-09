@@ -47,6 +47,11 @@ final class RequestsPanel extends JPanel {
         this.counter = counter;
     }
 
+    /** Cài lại renderer sau khi theme của Burp chạy (theme ghi đè renderer mặc định). */
+    void installRenderer() {
+        list.setCellRenderer(new EntryRenderer());
+    }
+
     void addEntry(Entry entry) {
         model.addElement(entry);
     }

@@ -83,12 +83,36 @@ final class ResultsTableModel extends AbstractTableModel {
         };
     }
 
+    /**
+     * Rút gọn request line thành dạng ".../font-awesome/..." cho vừa cột.
+     * Lấy thư mục có ý nghĩa nhất trong path (bỏ tiền tố /ajax/libs và tên file).
+     */
+    private static String shortLabel(String requestLine) {
+        String[] parts = requestLine.split(" ");
+        if (parts.length < 2) {
+            return requestLine;
+        }
+        String path = parts[1];
+        int query = path.indexOf('?');
+        if (query >= 0) {
+            path = path.substring(0, query);
+        }
+        String[] segments = path.split("/");
+        for (int i = segments.length - 2; i >= 0; i--) {
+            String s = segments[i];
+            if (!s.isEmpty() && !s.equals("ajax") && !s.equals("libs") && !s.matches("[\\d.]+")) {
+                return ".../" + s + "/...";
+            }
+        }
+        return path;
+    }
+
     @Override
     public Object getValueAt(int row, int column) {
         FuzzResult r = rows.get(row);
         return switch (column) {
             case COL_INDEX -> row + 1;
-            case COL_REQ -> r.requestLabel();
+            case COL_REQ -> shortLabel(r.requestLabel());
             case COL_PARAM -> r.point() == null ? "" : r.point().name();
             case COL_PAYLOAD -> r.payload();
             case COL_STATUS -> r.status();

@@ -109,10 +109,19 @@ final class CellRenderers {
                                                        boolean focused, int row, int column) {
             percent = value instanceof Double d ? d : 0;
             setBackground(selected ? table.getSelectionBackground() : table.getBackground());
-            label.setText(String.format("%+.0f%%", percent));
+            label.setText(format(percent));
             label.setForeground(selected ? table.getSelectionForeground() : Palette.DIM);
             label.setFont(table.getFont());
             return this;
+        }
+
+        /** 0 thì hiện "+0" mờ, không thanh; khác 0 thì bỏ đuôi ".0" cho gọn. */
+        private static String format(double percent) {
+            if (percent == 0) {
+                return "+0";
+            }
+            String text = String.format("%+.1f", percent);
+            return (text.endsWith(".0") ? text.substring(0, text.length() - 2) : text) + "%";
         }
 
         @Override

@@ -15,7 +15,8 @@ public class ParamStormExtension implements BurpExtension {
         SwingUtilities.invokeLater(() -> {
             ParamStormTab tab = new ParamStormTab(api);
             // Lấy font/màu/spacing theo theme của Burp — không đụng global Look&Feel.
-            api.userInterface().applyThemeToComponent(tab.uiComponent());
+            // applyTheme() tự cài lại renderer sau đó, vì theme ghi đè cell renderer.
+            tab.applyTheme();
             api.userInterface().registerSuiteTab("ParamStorm", tab.uiComponent());
             api.userInterface().registerContextMenuItemsProvider(
                     new SendToContextMenu(tab::addRequests));
