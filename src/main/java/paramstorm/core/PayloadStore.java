@@ -16,41 +16,93 @@ public final class PayloadStore {
     private final Map<String, Set<String>> groups = new LinkedHashMap<>();
     private final Map<String, Boolean> enabled = new LinkedHashMap<>();
 
-    /** Preset mặc định; chỉ "Special chars" và "SQLi" được bật sẵn. */
+    /**
+     * Bộ payload đầy đủ theo spec thiết kế (FuzzDB + SecLists + PayloadsAllTheThings).
+     * Mặc định chỉ bật "Special chars" và "SQLi" để lần bắn đầu không quá lớn;
+     * các nhóm còn lại bật ở sidebar khi cần.
+     *
+     * <p>Lưu ý: "xoá hẳn param" không nằm ở đây — nó là {@link MutationType#REMOVE},
+     * luôn được sinh cho mọi param.
+     */
     public static PayloadStore withDefaults() {
         PayloadStore s = new PayloadStore();
+
+        // SecLists Fuzzing/special-chars.txt — đủ 32 ký tự
         s.addGroup("Special chars", List.of(
-                "'", "\"", "`", "<", ">", "{", "}", "[", "]", "(", ")",
-                ";", "|", "&", "$", "\\", "%00"));
-        s.addGroup("SQLi", List.of(
+                "~", "!", "@", "#", "$", "%", "^", "&", "*", "(", ")", "-", "_", "+", "=",
+                "{", "}", "[", "]", "|", "\\", "`", ",", ".", "/", "?", ";", ":", "'", "\"", "<", ">"));
+
+        s.addGroup("SQL Injection", List.of(
+                "'", "\"", "`", ";", "-- -", "/*", "*/",
                 "' OR 1=1-- -",
-                "\" OR \"1\"=\"1",
-                "' OR SLEEP(5)-- -",
-                "'/**/OR/**/1=1-- -",
-                "'%09OR%091=1-- -",
+                "' OR '1'='1",
+                "\") OR (\"1\"=\"1",
+                "') OR ('1'='1",
                 "' UNION SELECT NULL-- -",
                 "'||(SELECT 1)||'",
+                "'/**/OR/**/1=1-- -",
+                "'%09OR%091=1-- -",
                 "admin'-- -",
-                "') OR ('1'='1"));
-        s.addGroup("XSS", List.of(
-                "<script>alert(1)</script>",
-                "\"><svg onload=alert(1)>",
-                "javascript:alert(1)",
-                "\"><body onload=alert(1)>"));
-        s.addGroup("LFI / Path", List.of(
+                "';WAITFOR DELAY '0:0:5'--",
+                "' AND SLEEP(5)-- -"));
+
+        s.addGroup("OS/Command Injection", List.of(
+                ";", "&", "&&", "|", "||", "`id`", "$(id)", "${IFS}",
+                ";id", "|id", "&&id", "%0a id", "|whoami", ";sleep 5"));
+
+        s.addGroup("Code/Template (SSTI)", List.of(
+                "${7*7}", "#{7*7}", "{{7*7}}", "%{7*7}", "<%= 7*7 %>", "^", "$()", "{{config}}"));
+
+        s.addGroup("LDAP", List.of(
+                "*", "(", ")", "&", "|", ")(cn=*", "*)(uid=*", "*)(|(uid=*"));
+
+        s.addGroup("XPath / XQuery", List.of(
+                "' or '1'='1",
+                "' or 1=1 or ''='",
+                "substring(//user/password,1,1)='a",
+                "count(/*)=1",
+                "concat('a','b')",
+                "'", ";", "-- -", "/*", "*/"));
+
+        s.addGroup("Path Traversal / LFI", List.of(
+                "../", "..\\", "....//", "%2e%2e%2f", "..%00/",
                 "../../../../etc/passwd",
                 "..%2f..%2f..%2fetc%2fpasswd",
-                "....//....//etc/passwd",
+                "/etc/passwd",
+                "c:\\windows\\win.ini",
                 "php://filter/convert.base64-encode/resource=index.php",
                 "/proc/self/environ"));
-        s.addGroup("SSTI", List.of(
-                "{{7*7}}", "${7*7}", "#{7*7}", "<%= 7*7 %>", "{{config}}"));
-        s.addGroup("Cmd Inj", List.of(
-                ";id", "|id", "&&id", "$(id)", "`id`", ";sleep 5", "|whoami"));
+
+        // raw + URL-encode + double-encode
+        s.addGroup("Null byte", List.of(
+                "%00", "\\x00", "\\u0000", "%2500", "..%00/"));
+
+        s.addGroup("CRLF / Header Injection", List.of(
+                "%0d", "%0a", "%0d%0a", "%23%0d%0a", "%250d%250a", "\\r\\n", "%09",
+                "%0d%0aSet-Cookie:x=1"));
+
+        s.addGroup("XSS probe", List.of(
+                "<svg onload=1>",
+                "\"><img src=x onerror=1>",
+                "'\"><script>",
+                "<script>alert(1)</script>",
+                "\"><svg onload=alert(1)>",
+                "`", "javascript:"));
+
+        s.addGroup("Shellcode/format markers", List.of(
+                "\\x", "\\u", "%u", "%n", "%s%s%s", "%x%x%x", "%99999999999s"));
+
+        s.addGroup("Big / edge strings", List.of(
+                "A".repeat(1024),           // buffer / length limit
+                "%c0%ae%c0%ae/",            // unicode overlong
+                "\uD83D\uDE00",             // emoji
+                "-1", "0", "2147483648", "-2147483649", "1e309",
+                "true", "false", "null",
+                ""));                       // chuỗi rỗng
 
         s.groups.keySet().forEach(name -> s.enabled.put(name, false));
         s.enabled.put("Special chars", true);
-        s.enabled.put("SQLi", true);
+        s.enabled.put("SQL Injection", true);
         return s;
     }
 
