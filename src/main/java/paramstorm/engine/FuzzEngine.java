@@ -26,19 +26,22 @@ public final class FuzzEngine {
     }
 
     /**
+     * @param requestKey  khoá request gốc, gắn vào từng kết quả để UI lọc theo request
      * @param rawBaseline raw request gốc
      * @param service     đích HTTP (host/port/tls) lấy từ request gốc trong Burp
+     * @param payloads    tập payload đang chọn ở sidebar
      * @param onResult    callback mỗi khi có 1 FuzzResult (để UI cập nhật dần)
+     * @param onProgress  callback tiến độ (số variant đã xong, tổng số variant)
      */
-    public void run(String rawBaseline, HttpService service, Consumer<FuzzResult> onResult) {
+    public void run(String requestKey, String rawBaseline, HttpService service, List<String> payloads,
+                    Consumer<FuzzResult> onResult, ProgressListener onProgress) {
         RequestParts req = RequestParts.parse(rawBaseline);
         List<FuzzPoint> points = new QueryParamExtractor().extract(req);
-        List<String> payloads = PayloadStore.withDefaults().activePayloads();
         List<Variant> variants = new VariantGenerator().generate(req, points, payloads);
         Analyzer analyzer = new Analyzer();
 
         String label = req.requestLine();
-        FuzzResult baseline = send(rawBaseline, service, null, null, "", label);
+        FuzzResult baseline = send(requestKey, rawBaseline, service, null, null, "", label);
 
         ExecutorService pool = Executors.newFixedThreadPool(threads);
         List<Future<FuzzResult>> futures = new ArrayList<>();
@@ -47,13 +50,14 @@ public final class FuzzEngine {
                 if (delayMs > 0) {
                     Thread.sleep(delayMs);
                 }
-                return send(v.rawRequest(), service, v.point(), v.mutation(), v.payload(), label);
+                return send(requestKey, v.rawRequest(), service, v.point(), v.mutation(), v.payload(), label);
             }));
         }
         pool.shutdown();
 
         // Gom theo param để chạy outlier
         java.util.Map<String, List<FuzzResult>> byParam = new java.util.LinkedHashMap<>();
+        int done = 0;
         for (Future<FuzzResult> f : futures) {
             try {
                 FuzzResult r = f.get();
@@ -65,13 +69,21 @@ public final class FuzzEngine {
             } catch (InterruptedException | ExecutionException e) {
                 api.logging().logToError("Variant failed: " + e.getMessage());
             }
+            onProgress.onProgress(++done, futures.size());
         }
         for (List<FuzzResult> group : byParam.values()) {
             analyzer.detectOutliers(group);
         }
     }
 
-    private FuzzResult send(String raw, HttpService service, FuzzPoint point,
+    /** Số variant sẽ bắn cho một request với tập payload cho trước (để tính tiến độ). */
+    public static int variantCount(String rawBaseline, List<String> payloads) {
+        RequestParts req = RequestParts.parse(rawBaseline);
+        List<FuzzPoint> points = new QueryParamExtractor().extract(req);
+        return new VariantGenerator().generate(req, points, payloads).size();
+    }
+
+    private FuzzResult send(String requestKey, String raw, HttpService service, FuzzPoint point,
                             MutationType mutation, String payload, String label) {
         HttpRequest request = HttpRequest.httpRequest(service, ByteArray.byteArray(raw));
         long start = System.currentTimeMillis();
@@ -79,6 +91,7 @@ public final class FuzzEngine {
         long elapsed = System.currentTimeMillis() - start;
 
         FuzzResult r = new FuzzResult();
+        r.setRequestKey(requestKey);
         r.setRequestLabel(label);
         r.setPoint(point);
         r.setMutation(mutation);
@@ -94,5 +107,11 @@ public final class FuzzEngine {
             r.setRawResponse(response.toString());
         }
         return r;
+    }
+
+    /** Tiến độ: đã xong bao nhiêu / tổng bao nhiêu variant của request hiện tại. */
+    @FunctionalInterface
+    public interface ProgressListener {
+        void onProgress(int done, int total);
     }
 }

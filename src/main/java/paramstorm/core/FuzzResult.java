@@ -2,6 +2,7 @@ package paramstorm.core;
 
 /** Kết quả một lần bắn: metadata + số đo response + cờ phát hiện. */
 public final class FuzzResult {
+    private String requestKey = "";     // khoá request gốc, để lọc theo request (không hiển thị)
     private String requestLabel = "";   // vd "GET /search"
     private FuzzPoint point;
     private MutationType mutation;
@@ -17,6 +18,8 @@ public final class FuzzResult {
     private String rawResponse = "";    // raw response nhận về, để xem trong viewer
     private double lengthDeltaPercent;  // % lệch độ dài so với baseline (có dấu)
 
+    public String requestKey() { return requestKey; }
+    public void setRequestKey(String v) { this.requestKey = v; }
     public String requestLabel() { return requestLabel; }
     public void setRequestLabel(String v) { this.requestLabel = v; }
     public FuzzPoint point() { return point; }
@@ -45,4 +48,15 @@ public final class FuzzResult {
     public void setRawResponse(String v) { this.rawResponse = v; }
     public double lengthDeltaPercent() { return lengthDeltaPercent; }
     public void setLengthDeltaPercent(double v) { this.lengthDeltaPercent = v; }
+
+    /** Không có response (status 0) coi như lỗi; ngoài ra outlier ưu tiên hơn hit. */
+    public Flag flag() {
+        if (status == 0) {
+            return Flag.ERROR;
+        }
+        if (outlier) {
+            return Flag.OUTLIER;
+        }
+        return hit ? Flag.HIT : Flag.NONE;
+    }
 }
