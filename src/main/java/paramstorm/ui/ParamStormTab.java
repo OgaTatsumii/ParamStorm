@@ -23,8 +23,8 @@ public final class ParamStormTab {
 
     private static final int COL_DELTA = 7;
     private static final int COL_FLAG = 9;
-    private static final String FLAG_HIT = "⚑ hit";
-    private static final String FLAG_OUTLIER = "◆ outlier";
+    private static final String FLAG_HIT = "HIT";
+    private static final String FLAG_OUTLIER = "OUTLIER";
 
     private final MontoyaApi api;
     private final JPanel root = new JPanel(new BorderLayout());
@@ -32,7 +32,7 @@ public final class ParamStormTab {
     private final DefaultTreeModel treeModel = new DefaultTreeModel(treeRoot);
     private final JTree tree = new JTree(treeModel);
     private final DefaultTableModel tableModel = new DefaultTableModel(
-            new Object[]{"#", "Req", "Param", "Payload", "Status", "Length", "Words", "Δ%", "Time(ms)", "Flag"}, 0) {
+            new Object[]{"#", "Req", "Param", "Payload", "Status", "Length", "Words", "Diff%", "Time(ms)", "Flag"}, 0) {
         @Override
         public boolean isCellEditable(int row, int column) {
             return false;
@@ -40,8 +40,8 @@ public final class ParamStormTab {
     };
     private final JTable table = new JTable(tableModel);
     private final TableRowSorter<DefaultTableModel> sorter = new TableRowSorter<>(tableModel);
-    private final JCheckBox onlyFlagged = new JCheckBox("Chỉ hit & outlier");
-    private final JLabel statusLabel = new JLabel("Sẵn sàng");
+    private final JCheckBox onlyFlagged = new JCheckBox("Only HIT / OUTLIER");
+    private final JLabel statusLabel = new JLabel("Ready");
     private final List<HttpRequestResponse> loaded = new ArrayList<>();
     /** Kết quả theo đúng thứ tự dòng của model, để viewer và refresh tra ngược. */
     private final List<FuzzResult> results = new ArrayList<>();
@@ -53,7 +53,7 @@ public final class ParamStormTab {
         this.requestViewer = api.userInterface().createRawEditor(EditorOptions.READ_ONLY);
         this.responseViewer = api.userInterface().createRawEditor(EditorOptions.READ_ONLY);
 
-        JButton start = new JButton("▶ Start Fuzz");
+        JButton start = new JButton("Start Fuzz");
         start.addActionListener(e -> startFuzz());
         JButton clear = new JButton("Clear");
         clear.addActionListener(e -> clearResults());
@@ -119,7 +119,7 @@ public final class ParamStormTab {
         tableModel.setRowCount(0);
         requestViewer.setContents(ByteArray.byteArray(""));
         responseViewer.setContents(ByteArray.byteArray(""));
-        statusLabel.setText("Sẵn sàng");
+        statusLabel.setText("Ready");
     }
 
     private void applyFilter() {
@@ -155,7 +155,7 @@ public final class ParamStormTab {
         if (snapshot.isEmpty()) {
             return;
         }
-        statusLabel.setText("Đang fuzz...");
+        statusLabel.setText("Fuzzing...");
         // chạy nền để không đơ UI
         new Thread(() -> {
             FuzzEngine engine = new FuzzEngine(api, 15, 0);
@@ -168,7 +168,7 @@ public final class ParamStormTab {
                 // Outlier chỉ được chấm sau khi cả nhóm chạy xong -> vẽ lại cờ.
                 SwingUtilities.invokeLater(this::refreshFlags);
             }
-            SwingUtilities.invokeLater(() -> statusLabel.setText("Xong: " + results.size() + " request"));
+            SwingUtilities.invokeLater(() -> statusLabel.setText("Done: " + results.size() + " results"));
         }, "paramstorm-fuzz").start();
     }
 
