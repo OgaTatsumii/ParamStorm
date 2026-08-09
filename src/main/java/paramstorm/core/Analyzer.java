@@ -24,8 +24,27 @@ public final class Analyzer {
         }
     }
 
-    // detectOutliers thêm ở Task 7
+    /**
+     * Gom response theo "chữ ký" (status + length làm tròn theo bucket).
+     * Trong một nhóm >= 5 response, chữ ký nào chỉ xuất hiện đúng 1 lần → outlier.
+     */
     public void detectOutliers(List<FuzzResult> perParamResults) {
-        // implement ở Task 7
+        if (perParamResults.size() < 5) {
+            return;
+        }
+        java.util.Map<String, Integer> counts = new java.util.HashMap<>();
+        for (FuzzResult r : perParamResults) {
+            counts.merge(signature(r), 1, Integer::sum);
+        }
+        for (FuzzResult r : perParamResults) {
+            if (counts.get(signature(r)) == 1) {
+                r.setOutlier(true);
+            }
+        }
+    }
+
+    private String signature(FuzzResult r) {
+        int bucket = r.length() / 32;   // gộp chênh lệch nhỏ
+        return r.status() + ":" + bucket;
     }
 }

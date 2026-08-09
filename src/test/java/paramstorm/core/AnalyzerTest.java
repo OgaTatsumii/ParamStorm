@@ -44,4 +44,31 @@ class AnalyzerTest {
         new Analyzer().markBaselineDiff(base, cand);
         assertFalse(cand.isHit());
     }
+
+    @Test
+    void uniqueSignatureInGroupIsOutlier() {
+        java.util.List<FuzzResult> group = new java.util.ArrayList<>();
+        // 4 response giống nhau (200, ~1000) + 1 con lạc loài (200, 90)
+        group.add(result(200, 1000, 100));
+        group.add(result(200, 1004, 100));
+        group.add(result(200, 998, 100));
+        group.add(result(200, 1002, 100));
+        FuzzResult odd = result(200, 90, 100);
+        group.add(odd);
+
+        new Analyzer().detectOutliers(group);
+
+        assertTrue(odd.isOutlier());
+        assertFalse(group.get(0).isOutlier());
+    }
+
+    @Test
+    void smallGroupHasNoOutlier() {
+        java.util.List<FuzzResult> group = new java.util.ArrayList<>();
+        group.add(result(200, 1000, 100));
+        group.add(result(200, 90, 100));
+        new Analyzer().detectOutliers(group);
+        assertFalse(group.get(0).isOutlier());
+        assertFalse(group.get(1).isOutlier());
+    }
 }
