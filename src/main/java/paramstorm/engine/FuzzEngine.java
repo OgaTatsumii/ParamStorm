@@ -84,12 +84,14 @@ public final class FuzzEngine {
         r.setMutation(mutation);
         r.setPayload(payload);
         r.setTimeMs(elapsed);
+        r.setRawRequest(raw);
         if (response != null) {
             String body = response.bodyToString();
             r.setStatus(response.statusCode());
             r.setLength(body.length());
             r.setWords(body.isBlank() ? 0 : body.trim().split("\\s+").length);
             r.setLines((int) body.chars().filter(c -> c == '\n').count());
+            r.setRawResponse(response.toString());
         }
         return r;
     }

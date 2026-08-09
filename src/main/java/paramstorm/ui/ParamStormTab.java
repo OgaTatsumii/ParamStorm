@@ -1,7 +1,10 @@
 package paramstorm.ui;
 
 import burp.api.montoya.MontoyaApi;
+import burp.api.montoya.core.ByteArray;
 import burp.api.montoya.http.message.HttpRequestResponse;
+import burp.api.montoya.ui.editor.EditorOptions;
+import burp.api.montoya.ui.editor.RawEditor;
 import paramstorm.core.FuzzResult;
 import paramstorm.engine.FuzzEngine;
 
@@ -25,21 +28,60 @@ public final class ParamStormTab {
             new Object[]{"#", "Req", "Param", "Payload", "Status", "Length", "Words", "Time(ms)", "Flag"}, 0);
     private final JTable table = new JTable(tableModel);
     private final List<HttpRequestResponse> loaded = new ArrayList<>();
+    /** Kết quả theo đúng thứ tự dòng của bảng, để viewer tra ngược khi chọn dòng. */
+    private final List<FuzzResult> results = new ArrayList<>();
+    private final RawEditor requestViewer;
+    private final RawEditor responseViewer;
 
     public ParamStormTab(MontoyaApi api) {
         this.api = api;
+        this.requestViewer = api.userInterface().createRawEditor(EditorOptions.READ_ONLY);
+        this.responseViewer = api.userInterface().createRawEditor(EditorOptions.READ_ONLY);
 
         JButton start = new JButton("▶ Start Fuzz");
         start.addActionListener(e -> startFuzz());
         JPanel bar = new JPanel(new FlowLayout(FlowLayout.LEFT));
         bar.add(start);
 
+        // Chọn dòng nào thì viewer hiện request/response của dòng đó (kiểu Repeater).
+        table.getSelectionModel().addListSelectionListener(e -> {
+            if (!e.getValueIsAdjusting()) {
+                showSelectedRow();
+            }
+        });
+
+        JSplitPane viewers = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT,
+                titled("Request", requestViewer.uiComponent()),
+                titled("Response", responseViewer.uiComponent()));
+        viewers.setResizeWeight(0.5);
+
+        JSplitPane tableAndViewers = new JSplitPane(JSplitPane.VERTICAL_SPLIT,
+                new JScrollPane(table), viewers);
+        tableAndViewers.setResizeWeight(0.55);
+
         JSplitPane split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT,
-                new JScrollPane(tree), new JScrollPane(table));
+                new JScrollPane(tree), tableAndViewers);
         split.setDividerLocation(280);
 
         root.add(bar, BorderLayout.NORTH);
         root.add(split, BorderLayout.CENTER);
+    }
+
+    private static JPanel titled(String title, Component content) {
+        JPanel panel = new JPanel(new BorderLayout());
+        panel.setBorder(BorderFactory.createTitledBorder(title));
+        panel.add(content, BorderLayout.CENTER);
+        return panel;
+    }
+
+    private void showSelectedRow() {
+        int row = table.getSelectedRow();
+        if (row < 0 || row >= results.size()) {
+            return;
+        }
+        FuzzResult r = results.get(row);
+        requestViewer.setContents(ByteArray.byteArray(r.rawRequest()));
+        responseViewer.setContents(ByteArray.byteArray(r.rawResponse()));
     }
 
     public Component uiComponent() {
@@ -78,7 +120,9 @@ public final class ParamStormTab {
 
     private void addResultRow(int index, FuzzResult r) {
         String flag = r.isOutlier() ? "◆ outlier" : (r.isHit() ? "⚑ hit" : "");
-        SwingUtilities.invokeLater(() -> tableModel.addRow(new Object[]{
+        SwingUtilities.invokeLater(() -> {
+            results.add(r);
+            tableModel.addRow(new Object[]{
                 index,
                 r.requestLabel(),
                 r.point() == null ? "" : r.point().name(),
@@ -88,6 +132,7 @@ public final class ParamStormTab {
                 r.words(),
                 r.timeMs(),
                 flag
-        }));
+            });
+        });
     }
 }

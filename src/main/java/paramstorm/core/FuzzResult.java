@@ -13,6 +13,8 @@ public final class FuzzResult {
     private long timeMs;
     private boolean hit;
     private boolean outlier;
+    private String rawRequest = "";     // raw request đã bắn, để xem trong viewer
+    private String rawResponse = "";    // raw response nhận về, để xem trong viewer
 
     public String requestLabel() { return requestLabel; }
     public void setRequestLabel(String v) { this.requestLabel = v; }
@@ -36,4 +38,8 @@ public final class FuzzResult {
     public void setHit(boolean v) { this.hit = v; }
     public boolean isOutlier() { return outlier; }
     public void setOutlier(boolean v) { this.outlier = v; }
+    public String rawRequest() { return rawRequest; }
+    public void setRawRequest(String v) { this.rawRequest = v; }
+    public String rawResponse() { return rawResponse; }
+    public void setRawResponse(String v) { this.rawResponse = v; }
 }
