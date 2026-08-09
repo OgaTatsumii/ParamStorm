@@ -15,6 +15,7 @@ public final class FuzzResult {
     private boolean outlier;
     private String rawRequest = "";     // raw request đã bắn, để xem trong viewer
     private String rawResponse = "";    // raw response nhận về, để xem trong viewer
+    private double lengthDeltaPercent;  // % lệch độ dài so với baseline (có dấu)
 
     public String requestLabel() { return requestLabel; }
     public void setRequestLabel(String v) { this.requestLabel = v; }
@@ -42,4 +43,6 @@ public final class FuzzResult {
     public void setRawRequest(String v) { this.rawRequest = v; }
     public String rawResponse() { return rawResponse; }
     public void setRawResponse(String v) { this.rawResponse = v; }
+    public double lengthDeltaPercent() { return lengthDeltaPercent; }
+    public void setLengthDeltaPercent(double v) { this.lengthDeltaPercent = v; }
 }

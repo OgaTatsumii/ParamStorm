@@ -63,6 +63,19 @@ class AnalyzerTest {
     }
 
     @Test
+    void recordsSignedLengthDeltaPercent() {
+        FuzzResult base = result(200, 1000, 100);
+        FuzzResult shorter = result(200, 280, 100);
+        FuzzResult longer = result(200, 1380, 100);
+
+        new Analyzer().markBaselineDiff(base, shorter);
+        new Analyzer().markBaselineDiff(base, longer);
+
+        assertEquals(-72.0, shorter.lengthDeltaPercent(), 0.01);
+        assertEquals(38.0, longer.lengthDeltaPercent(), 0.01);
+    }
+
+    @Test
     void smallGroupHasNoOutlier() {
         java.util.List<FuzzResult> group = new java.util.ArrayList<>();
         group.add(result(200, 1000, 100));

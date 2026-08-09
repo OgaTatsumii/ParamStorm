@@ -9,13 +9,15 @@ public final class Analyzer {
     private static final long TIME_THRESHOLD_MS = 4000;
 
     public void markBaselineDiff(FuzzResult baseline, FuzzResult candidate) {
+        int baseLen = Math.max(baseline.length(), 1);
+        double signedDelta = (candidate.length() - baseLen) / (double) baseLen;
+        candidate.setLengthDeltaPercent(signedDelta * 100);
+
         if (candidate.status() != baseline.status()) {
             candidate.setHit(true);
             return;
         }
-        int baseLen = Math.max(baseline.length(), 1);
-        double delta = Math.abs(candidate.length() - baseLen) / (double) baseLen;
-        if (delta > LENGTH_DELTA_THRESHOLD) {
+        if (Math.abs(signedDelta) > LENGTH_DELTA_THRESHOLD) {
             candidate.setHit(true);
             return;
         }
