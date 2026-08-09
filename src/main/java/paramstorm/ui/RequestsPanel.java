@@ -13,8 +13,12 @@ import java.util.function.ToIntFunction;
  */
 final class RequestsPanel extends JPanel {
 
-    /** Một request đã nạp vào tool. */
-    record Entry(String key, String method, String lib, String path) {
+    /**
+     * Một request đã nạp vào tool.
+     *
+     * @param fuzzPoints số param bóc được; 0 nghĩa là không có gì để fuzz
+     */
+    record Entry(String key, String method, String lib, String path, int fuzzPoints) {
     }
 
     private final DefaultListModel<Entry> model = new DefaultListModel<>();
@@ -22,7 +26,7 @@ final class RequestsPanel extends JPanel {
     private final Consumer<String> onSelect;
     private ToIntFunction<String> counter = key -> 0;
 
-    private static final Entry ALL = new Entry(null, "ALL", "All requests", "Xem tat ca ket qua");
+    private static final Entry ALL = new Entry(null, "ALL", "All requests", "Xem tat ca ket qua", -1);
 
     RequestsPanel(Consumer<String> onSelect) {
         super(new BorderLayout());
@@ -119,8 +123,19 @@ final class RequestsPanel extends JPanel {
             chip.setText(value.method());
             chip.setBackground(value.key() == null ? Palette.STATUS_3XX : Palette.STATUS_2XX);
             name.setText(value.lib());
-            count.setText(String.valueOf(counter.applyAsInt(value.key())));
-            path.setText(ellipsize(value.path(), 34));
+
+            // Không có param nào thì nói thẳng, đừng để người dùng ngồi đoán vì sao bảng trống.
+            if (value.fuzzPoints() == 0) {
+                count.setText("no params");
+                count.setForeground(Palette.STATUS_4XX);
+                path.setText("Khong co query param de fuzz");
+                path.setForeground(Palette.STATUS_4XX);
+            } else {
+                count.setText(String.valueOf(counter.applyAsInt(value.key())));
+                count.setForeground(Palette.MUTE);
+                path.setText(ellipsize(value.path(), 34));
+                path.setForeground(Palette.MUTE);
+            }
 
             setBackground(selected ? Palette.SELECTION : jList.getBackground());
             Color fg = selected ? Palette.SEL_TEXT : jList.getForeground();

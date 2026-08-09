@@ -11,6 +11,8 @@ import burp.api.montoya.ui.editor.HttpResponseEditor;
 import paramstorm.core.Flag;
 import paramstorm.core.FuzzResult;
 import paramstorm.core.PayloadStore;
+import paramstorm.core.QueryParamExtractor;
+import paramstorm.core.RequestParts;
 import paramstorm.engine.FuzzEngine;
 
 import javax.swing.*;
@@ -366,8 +368,10 @@ public final class ParamStormTab {
             for (HttpRequestResponse rr : items) {
                 String key = "req" + loaded.size();
                 loaded.add(rr);
+                int points = new QueryParamExtractor()
+                        .extract(RequestParts.parse(rr.request().toString())).size();
                 requestsPanel.addEntry(new RequestsPanel.Entry(
-                        key, rr.request().method(), hostOf(rr), rr.request().path()));
+                        key, rr.request().method(), hostOf(rr), rr.request().path(), points));
             }
             payloadPanel.refreshTotals();
             requestsPanel.refreshCounts();
@@ -406,6 +410,23 @@ public final class ParamStormTab {
         if (snapshot.isEmpty() || payloads.isEmpty()) {
             return;
         }
+        // Request không có query param sẽ không sinh ra dòng nào — báo trước cho rõ.
+        long skipped = requestsPanel.entries().stream()
+                .filter(e -> e.fuzzPoints() == 0)
+                .count();
+        if (skipped == snapshot.size()) {
+            JOptionPane.showMessageDialog(root,
+                    "Khong request nao co query param de fuzz.\n"
+                            + "Milestone 1 chi ho tro query string (?a=1).\n"
+                            + "Cookie / header / body se co o Milestone 2.",
+                    "ParamStorm", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        if (skipped > 0) {
+            api.logging().logToOutput("ParamStorm: bo qua " + skipped
+                    + " request khong co query param (chi ho tro query o Milestone 1)");
+        }
+
         startButton.setEnabled(false);
         startButton.setText("Fuzzing...");
         progress.setValue(0);
