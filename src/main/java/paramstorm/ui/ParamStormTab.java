@@ -2,6 +2,7 @@ package paramstorm.ui;
 
 import burp.api.montoya.MontoyaApi;
 import burp.api.montoya.core.ByteArray;
+import burp.api.montoya.http.HttpService;
 import burp.api.montoya.http.message.HttpRequestResponse;
 import burp.api.montoya.http.message.requests.HttpRequest;
 import burp.api.montoya.http.message.responses.HttpResponse;
@@ -10,34 +11,47 @@ import burp.api.montoya.ui.editor.HttpRequestEditor;
 import burp.api.montoya.ui.editor.HttpResponseEditor;
 import paramstorm.core.Flag;
 import paramstorm.core.FuzzResult;
+import paramstorm.core.ParamExtractor;
 import paramstorm.core.PayloadStore;
-import paramstorm.core.QueryParamExtractor;
 import paramstorm.core.RequestParts;
 import paramstorm.engine.FuzzEngine;
 
 import javax.swing.*;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
+import javax.swing.table.JTableHeader;
+import javax.swing.table.TableCellRenderer;
 import javax.swing.table.TableColumn;
 import javax.swing.table.TableRowSorter;
 import java.awt.*;
+import java.awt.event.ActionEvent;
+import java.awt.event.InputEvent;
+import java.awt.event.KeyEvent;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 /** Tab chính của ParamStorm: toolbar + sidebar + bảng kết quả + editor request/response. */
 public final class ParamStormTab {
 
     private static final int SIDEBAR_WIDTH = 260;
+    /** Mục "không lọc" trong ô chọn preset; đặt tên khó trùng với tên preset do user import. */
+    private static final String ALL_PRESETS = "All presets";
 
     private final MontoyaApi api;
     private final JPanel root = new JPanel(new BorderLayout());
 
     private final ResultsTableModel tableModel = new ResultsTableModel();
     private final JTable table = new JTable(tableModel);
-    private final TableRowSorter<ResultsTableModel> sorter = new TableRowSorter<>(tableModel);
+    private final TableRowSorter<ResultsTableModel> sorter = new CyclingSorter(tableModel);
     private final FilterState filter = new FilterState();
 
     private final AccentButton startButton = new AccentButton("Start Fuzz", true);
+    private final AccentButton cancelButton = new AccentButton("Cancel", false);
     private final AccentButton clearButton = new AccentButton("Clear", false);
     private final JCheckBox onlyFlagged = new JCheckBox("Only HIT / OUTLIER");
     private final JProgressBar progress = new JProgressBar(0, 100);
@@ -45,6 +59,9 @@ public final class ParamStormTab {
     private final JLabel countLabel = new JLabel();
     private final JButton requestChip = new JButton();
     private final JComboBox<String> statusCombo = new JComboBox<>(new String[]{"All", "2xx", "3xx", "4xx", "5xx"});
+    private final JComboBox<String> presetCombo = new JComboBox<>();
+    /** Bật khi đang nạp lại item cho presetCombo, để bỏ qua ActionEvent do chính việc nạp sinh ra. */
+    private boolean syncingPresets;
     private final JTextField searchField = new JTextField();
 
     private final PayloadStore payloadStore = PayloadStore.withDefaults();
@@ -53,28 +70,48 @@ public final class ParamStormTab {
 
     private final HttpRequestEditor requestEditor;
     private final HttpResponseEditor responseEditor;
+    private final AccentButton sendButton = new AccentButton("Send", true);
+    private final AccentButton organizerButton = new AccentButton("Send to Organizer", false);
+    private HttpService currentService;
+    private volatile FuzzEngine runningEngine;
 
-    private final List<HttpRequestResponse> loaded = new ArrayList<>();
+    private final Map<String, HttpRequestResponse> loaded = new LinkedHashMap<>();
 
     public ParamStormTab(MontoyaApi api) {
         this.api = api;
-        this.requestEditor = api.userInterface().createHttpRequestEditor(EditorOptions.READ_ONLY);
+        this.requestEditor = api.userInterface().createHttpRequestEditor();
         this.responseEditor = api.userInterface().createHttpResponseEditor(EditorOptions.READ_ONLY);
         this.requestsPanel = new RequestsPanel(this::onRequestSelected);
-        this.payloadPanel = new PayloadPanel(payloadStore, requestsPanel::requestCount);
+        this.payloadPanel = new PayloadPanel(payloadStore, requestsPanel::requestCount,
+                this::refreshPresetChoices);
 
         requestsPanel.setCounter(this::countFor);
+        refreshPresetChoices();
 
-        JSplitPane bodySplit = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, buildSidebar(), buildResultsPanel());
-        bodySplit.setDividerLocation(SIDEBAR_WIDTH);
-        bodySplit.setResizeWeight(0);
+        sendButton.setEnabled(false);
+        sendButton.addActionListener(e -> sendManually());
+        organizerButton.setEnabled(false);
+        organizerButton.addActionListener(e -> sendToOrganizer());
+        JPanel editorsToolbar = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
+        editorsToolbar.setBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, Palette.BORDER));
+        editorsToolbar.add(sendButton);
+        editorsToolbar.add(organizerButton);
 
         JSplitPane editorsSplit = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT,
                 requestEditor.uiComponent(), responseEditor.uiComponent());
         editorsSplit.setResizeWeight(0.5);
 
-        JSplitPane mainSplit = new JSplitPane(JSplitPane.VERTICAL_SPLIT, bodySplit, editorsSplit);
-        mainSplit.setResizeWeight(0.72);
+        JPanel editorsPanel = new JPanel(new BorderLayout());
+        editorsPanel.add(editorsToolbar, BorderLayout.NORTH);
+        editorsPanel.add(editorsSplit, BorderLayout.CENTER);
+        bindSendShortcut(editorsPanel);
+
+        JSplitPane rightSplit = new JSplitPane(JSplitPane.VERTICAL_SPLIT, buildResultsPanel(), editorsPanel);
+        rightSplit.setResizeWeight(0.72);
+
+        JSplitPane mainSplit = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, buildSidebar(), rightSplit);
+        mainSplit.setDividerLocation(SIDEBAR_WIDTH);
+        mainSplit.setResizeWeight(0);
 
         root.add(buildToolbar(), BorderLayout.NORTH);
         root.add(mainSplit, BorderLayout.CENTER);
@@ -94,7 +131,6 @@ public final class ParamStormTab {
     public void applyTheme() {
         api.userInterface().applyThemeToComponent(root);
         installRenderers();
-        requestsPanel.installRenderer();
     }
 
     // ---------------------------------------------------------------- toolbar
@@ -120,6 +156,8 @@ public final class ParamStormTab {
                 BorderFactory.createEmptyBorder(0, 0, 0, 10)));
 
         startButton.addActionListener(e -> startFuzz());
+        cancelButton.setEnabled(false);
+        cancelButton.addActionListener(e -> cancelFuzz());
         clearButton.addActionListener(e -> clearResults());
         onlyFlagged.addActionListener(e -> {
             filter.onlyFlagged = onlyFlagged.isSelected();
@@ -133,6 +171,8 @@ public final class ParamStormTab {
         bar.add(title);
         bar.add(Box.createHorizontalStrut(10));
         bar.add(startButton);
+        bar.add(Box.createHorizontalStrut(8));
+        bar.add(cancelButton);
         bar.add(Box.createHorizontalStrut(8));
         bar.add(clearButton);
         bar.add(Box.createHorizontalStrut(8));
@@ -197,7 +237,7 @@ public final class ParamStormTab {
         requestChip.setVisible(false);
         requestChip.setFont(requestChip.getFont().deriveFont(Font.PLAIN, 11f));
         requestChip.addActionListener(e -> {
-            requestsPanel.selectAll();
+            requestsPanel.clearFilterHighlight();
             onRequestSelected(null);
         });
 
@@ -206,7 +246,18 @@ public final class ParamStormTab {
             applyFilter();
         });
 
-        searchField.setToolTipText("Loc payload...");
+        presetCombo.setToolTipText("Show only results whose payload belongs to this preset set");
+        presetCombo.setMaximumSize(new Dimension(180, 24));
+        presetCombo.setPreferredSize(new Dimension(180, 24));
+        presetCombo.addActionListener(e -> {
+            if (syncingPresets) {
+                return;
+            }
+            filter.preset = selectedPreset();
+            applyFilter();
+        });
+
+        searchField.setToolTipText("Filter payloads...");
         searchField.setPreferredSize(new Dimension(200, 24));
         searchField.setMaximumSize(new Dimension(240, 24));
         searchField.getDocument().addDocumentListener(new DocumentListener() {
@@ -228,6 +279,10 @@ public final class ParamStormTab {
         bar.add(Box.createHorizontalStrut(6));
         bar.add(statusCombo);
         bar.add(Box.createHorizontalStrut(8));
+        bar.add(new JLabel("Preset:"));
+        bar.add(Box.createHorizontalStrut(6));
+        bar.add(presetCombo);
+        bar.add(Box.createHorizontalStrut(8));
         bar.add(searchField);
         bar.add(Box.createHorizontalGlue());
         bar.add(countLabel);
@@ -236,6 +291,7 @@ public final class ParamStormTab {
 
     private JTable buildTable() {
         table.setRowSorter(sorter);
+        configureSorting();
         table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         table.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
         table.setRowHeight(Math.max(table.getRowHeight(), 24));
@@ -275,8 +331,52 @@ public final class ParamStormTab {
         return c;
     }
 
+    // -------------------------------------------------------------- sorting
+
+    /**
+     * Sort kiểu bảng của Burp: bấm tiêu đề cột để sắp xếp, giữ thứ tự bắn làm trạng thái gốc.
+     * Kiểu dữ liệu từng cột đã khai ở {@link ResultsTableModel#getColumnClass} nên số sort theo
+     * số (không phải theo chuỗi); ở đây chỉ chỉnh những cột cần thứ tự riêng.
+     */
+    private void configureSorting() {
+        sorter.setSortable(ResultsTableModel.COL_REQ_KEY, false);   // cột ẩn, không có gì để sort
+        // Cờ outlier chỉ chấm xong sau cả nhóm -> refreshFlags() bắn tableRowsUpdated. Nếu bật
+        // sortsOnUpdates thì bảng sẽ tự nhảy chỗ ngay dưới tay người đang xem.
+        sorter.setSortsOnUpdates(false);
+        sorter.setComparator(ResultsTableModel.COL_REQ, String.CASE_INSENSITIVE_ORDER);
+        sorter.setComparator(ResultsTableModel.COL_PARAM, String.CASE_INSENSITIVE_ORDER);
+        sorter.setComparator(ResultsTableModel.COL_FLAG,
+                Comparator.comparingInt((Flag f) -> flagRank(f)));
+        table.setUpdateSelectionOnSort(true);
+        table.getTableHeader().setToolTipText(
+                "Click to sort: ascending -> descending -> original order");
+    }
+
+    /** Bấm cột Flag lần đầu (tăng dần) phải đẩy HIT/OUTLIER lên đầu, nên xếp theo độ đáng chú ý. */
+    private static int flagRank(Flag flag) {
+        return switch (flag) {
+            case HIT -> 0;
+            case OUTLIER -> 1;
+            case ERROR -> 2;
+            case NONE -> 3;
+        };
+    }
+
+    private SortOrder sortOrderOf(int modelColumn) {
+        for (RowSorter.SortKey key : sorter.getSortKeys()) {
+            if (key.getColumn() == modelColumn) {
+                return key.getSortOrder();
+            }
+        }
+        return SortOrder.UNSORTED;
+    }
+
     /** Renderer màu cho các cột đặc thù; gọi lại sau khi theme của Burp chạy. */
     private void installRenderers() {
+        JTableHeader header = table.getTableHeader();
+        if (!(header.getDefaultRenderer() instanceof SortIndicatorHeader)) {
+            header.setDefaultRenderer(new SortIndicatorHeader(header.getDefaultRenderer()));
+        }
         table.getColumnModel().getColumn(ResultsTableModel.COL_INDEX)
                 .setCellRenderer(new CellRenderers.Index());
         table.getColumnModel().getColumn(ResultsTableModel.COL_STATUS)
@@ -300,6 +400,31 @@ public final class ParamStormTab {
         applyFilter();
     }
 
+    private String selectedPreset() {
+        Object selected = presetCombo.getSelectedItem();
+        return selected == null ? ALL_PRESETS : String.valueOf(selected);
+    }
+
+    /**
+     * Nạp lại danh sách preset cho ô lọc theo PayloadStore. Gọi lúc dựng tab và mỗi khi sidebar
+     * đổi preset (import file, xoá preset, thêm/xoá payload) — preset đang lọc mà bị xoá thì
+     * quay về "All presets"; đổi payload bên trong preset thì luật lọc được dựng lại cho khớp.
+     */
+    private void refreshPresetChoices() {
+        String previous = filter.preset;
+        List<String> names = payloadStore.groupNames();
+
+        syncingPresets = true;
+        presetCombo.removeAllItems();
+        presetCombo.addItem(ALL_PRESETS);
+        names.forEach(presetCombo::addItem);
+        presetCombo.setSelectedItem(names.contains(previous) ? previous : ALL_PRESETS);
+        syncingPresets = false;
+
+        filter.preset = selectedPreset();
+        applyFilter();
+    }
+
     private void onRequestSelected(String key) {
         filter.requestKey = key;
         if (key == null) {
@@ -307,8 +432,23 @@ public final class ParamStormTab {
         } else {
             requestChip.setText("x " + labelFor(key));
             requestChip.setVisible(true);
+            showOriginalRequest(key);
         }
         applyFilter();
+    }
+
+    /** Click vào 1 request ở sidebar -> hiện request/response gốc (chưa fuzz) trong viewer. */
+    private void showOriginalRequest(String key) {
+        HttpRequestResponse rr = loaded.get(key);
+        if (rr == null) {
+            return;
+        }
+        currentService = rr.httpService();
+        sendButton.setEnabled(true);
+        organizerButton.setEnabled(true);
+        requestEditor.setRequest(rr.request());
+        responseEditor.setResponse(rr.response() != null
+                ? rr.response() : HttpResponse.httpResponse(ByteArray.byteArray("")));
     }
 
     private String labelFor(String key) {
@@ -367,11 +507,12 @@ public final class ParamStormTab {
         SwingUtilities.invokeLater(() -> {
             for (HttpRequestResponse rr : items) {
                 String key = "req" + loaded.size();
-                loaded.add(rr);
-                int points = new QueryParamExtractor()
-                        .extract(RequestParts.parse(rr.request().toString())).size();
+                loaded.put(key, rr);
+                List<String> paramNames = new ParamExtractor()
+                        .extract(RequestParts.parse(rr.request().toString()))
+                        .stream().map(p -> p.name()).distinct().toList();
                 requestsPanel.addEntry(new RequestsPanel.Entry(
-                        key, rr.request().method(), hostOf(rr), rr.request().path(), points));
+                        key, rr.request().method(), hostOf(rr), rr.request().path(), paramNames));
             }
             payloadPanel.refreshTotals();
             requestsPanel.refreshCounts();
@@ -390,6 +531,9 @@ public final class ParamStormTab {
         progress.setValue(0);
         requestEditor.setRequest(HttpRequest.httpRequest(""));
         responseEditor.setResponse(HttpResponse.httpResponse(ByteArray.byteArray("")));
+        currentService = null;
+        sendButton.setEnabled(false);
+        organizerButton.setEnabled(false);
         refreshStats();
         requestsPanel.refreshCounts();
     }
@@ -400,50 +544,113 @@ public final class ParamStormTab {
             return;
         }
         FuzzResult r = tableModel.rowAt(table.convertRowIndexToModel(viewRow));
+        HttpRequestResponse origin = loaded.get(r.requestKey());
+        if (origin != null) {
+            currentService = origin.httpService();
+            sendButton.setEnabled(true);
+            organizerButton.setEnabled(true);
+        }
         requestEditor.setRequest(HttpRequest.httpRequest(r.rawRequest()));
         responseEditor.setResponse(HttpResponse.httpResponse(ByteArray.byteArray(r.rawResponse())));
     }
 
-    private void startFuzz() {
-        List<HttpRequestResponse> snapshot = new ArrayList<>(loaded);
-        List<String> payloads = payloadPanel.activePayloads();
-        if (snapshot.isEmpty() || payloads.isEmpty()) {
+    /** Gửi thủ công nội dung đang có trong request editor (đã sửa hoặc chưa), kiểu Repeater. */
+    private void sendManually() {
+        if (currentService == null) {
             return;
         }
-        // Request không có query param sẽ không sinh ra dòng nào — báo trước cho rõ.
-        long skipped = requestsPanel.entries().stream()
-                .filter(e -> e.fuzzPoints() == 0)
-                .count();
-        if (skipped == snapshot.size()) {
+        HttpRequest edited;
+        try {
+            edited = requestEditor.getRequest().withService(currentService);
+        } catch (RuntimeException ex) {
+            JOptionPane.showMessageDialog(root, "Invalid request: " + ex.getMessage(),
+                    "ParamStorm", JOptionPane.ERROR_MESSAGE);
+            return;
+        }
+        sendButton.setEnabled(false);
+        sendButton.setText("Sending...");
+        new Thread(() -> {
+            HttpRequestResponse result = api.http().sendRequest(edited);
+            SwingUtilities.invokeLater(() -> {
+                responseEditor.setResponse(result.response() != null
+                        ? result.response() : HttpResponse.httpResponse(ByteArray.byteArray("")));
+                sendButton.setEnabled(true);
+                sendButton.setText("Send");
+            });
+        }, "paramstorm-manual-send").start();
+    }
+
+    /** Ctrl+Space bắn request kiểu Repeater, chỉ kích hoạt khi focus đang ở trong khung request/response. */
+    private void bindSendShortcut(JComponent scope) {
+        KeyStroke keyStroke = KeyStroke.getKeyStroke(KeyEvent.VK_SPACE, InputEvent.CTRL_DOWN_MASK);
+        scope.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(keyStroke, "paramstorm.send");
+        scope.getActionMap().put("paramstorm.send", new AbstractAction() {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                sendManually();
+            }
+        });
+    }
+
+    /** Gói request + response đang xem thành 1 cặp rồi gửi sang Organizer (khác Ctrl+O mặc định của
+     * editor Burp, vì editor request/response ở đây là 2 component tách rời nên Ctrl+O chỉ gửi được request). */
+    private void sendToOrganizer() {
+        if (currentService == null) {
+            return;
+        }
+        HttpRequest request = requestEditor.getRequest().withService(currentService);
+        HttpResponse response = responseEditor.getResponse();
+        HttpRequestResponse pair = (response == null || response.toByteArray().length() == 0)
+                ? HttpRequestResponse.httpRequestResponse(request, null)
+                : HttpRequestResponse.httpRequestResponse(request, response);
+        api.organizer().sendToOrganizer(pair);
+    }
+
+    private void startFuzz() {
+        List<RequestsPanel.Entry> selected = requestsPanel.includedEntries();
+        List<String> payloads = payloadPanel.activePayloads();
+        if (selected.isEmpty() || payloads.isEmpty()) {
+            return;
+        }
+        // Request không bóc được param nào (query/form-body/multipart/JSON) thì bỏ qua — báo trước cho rõ.
+        long skipped = selected.stream().filter(e -> e.fuzzPoints() == 0).count();
+        if (skipped == selected.size()) {
             JOptionPane.showMessageDialog(root,
-                    "Khong request nao co query param de fuzz.\n"
-                            + "Milestone 1 chi ho tro query string (?a=1).\n"
-                            + "Cookie / header / body se co o Milestone 2.",
+                    "No selected request has a fuzzable param.\n"
+                            + "Supported: query string, form-urlencoded body, multipart, JSON body.\n"
+                            + "Cookie / header support is coming later.",
                     "ParamStorm", JOptionPane.WARNING_MESSAGE);
             return;
         }
         if (skipped > 0) {
-            api.logging().logToOutput("ParamStorm: bo qua " + skipped
-                    + " request khong co query param (chi ho tro query o Milestone 1)");
+            api.logging().logToOutput("ParamStorm: skipped " + skipped
+                    + " selected request(s) with no fuzzable param");
         }
 
         startButton.setEnabled(false);
         startButton.setText("Fuzzing...");
+        cancelButton.setEnabled(true);
         progress.setValue(0);
 
         new Thread(() -> {
             FuzzEngine engine = new FuzzEngine(api, 15, 0);
+            runningEngine = engine;
             int totalAll = 0;
-            for (HttpRequestResponse rr : snapshot) {
-                totalAll += FuzzEngine.variantCount(rr.request().toString(), payloads);
+            for (RequestsPanel.Entry entry : selected) {
+                HttpRequestResponse rr = loaded.get(entry.key());
+                Set<String> paramFilter = requestsPanel.selectedParamsFor(entry.key());
+                totalAll += FuzzEngine.variantCount(rr.request().toString(), payloads, paramFilter);
             }
             int overallTotal = Math.max(totalAll, 1);
             int[] overallDone = {0};
 
-            for (int i = 0; i < snapshot.size(); i++) {
-                HttpRequestResponse rr = snapshot.get(i);
-                String key = "req" + i;
-                engine.run(key, rr.request().toString(), rr.httpService(), payloads,
+            for (RequestsPanel.Entry entry : selected) {
+                if (engine.isCancelled()) {
+                    break;
+                }
+                HttpRequestResponse rr = loaded.get(entry.key());
+                Set<String> paramFilter = requestsPanel.selectedParamsFor(entry.key());
+                engine.run(entry.key(), rr.request().toString(), rr.httpService(), payloads, paramFilter,
                         result -> SwingUtilities.invokeLater(() -> {
                             tableModel.add(result);
                             refreshStats();
@@ -459,12 +666,81 @@ public final class ParamStormTab {
                     requestsPanel.refreshCounts();
                 });
             }
+            boolean cancelled = engine.isCancelled();
+            runningEngine = null;
             SwingUtilities.invokeLater(() -> {
-                progress.setValue(100);
+                progress.setValue(cancelled ? progress.getValue() : 100);
                 startButton.setEnabled(true);
                 startButton.setText("Start Fuzz");
+                cancelButton.setEnabled(false);
             });
         }, "paramstorm-fuzz").start();
+    }
+
+    private void cancelFuzz() {
+        FuzzEngine engine = runningEngine;
+        if (engine != null) {
+            engine.cancel();
+        }
+        cancelButton.setEnabled(false);
+    }
+
+    /**
+     * Sorter 3 trạng thái như bảng của Burp: click 1 = tăng dần, click 2 = giảm dần,
+     * click 3 = bỏ sort, về đúng thứ tự đã bắn. TableRowSorter mặc định chỉ lật qua lại
+     * tăng/giảm nên không bao giờ quay lại được thứ tự gốc.
+     */
+    private static final class CyclingSorter extends TableRowSorter<ResultsTableModel> {
+
+        CyclingSorter(ResultsTableModel model) {
+            super(model);
+        }
+
+        @Override
+        public void toggleSortOrder(int column) {
+            if (!isSortable(column)) {
+                return;
+            }
+            List<? extends SortKey> keys = getSortKeys();
+            if (!keys.isEmpty() && keys.get(0).getColumn() == column) {
+                setSortKeys(keys.get(0).getSortOrder() == SortOrder.ASCENDING
+                        ? List.of(new SortKey(column, SortOrder.DESCENDING))
+                        : List.of());
+                return;
+            }
+            setSortKeys(List.of(new SortKey(column, SortOrder.ASCENDING)));
+        }
+    }
+
+    /**
+     * Bọc renderer header của theme để luôn nhìn ra cột nào đang sort. Theme nào tự vẽ icon
+     * mũi tên thì để nguyên; theme của Burp hay lược bớt thứ này (giống chuyện nó nuốt HTML
+     * trong JLabel) nên fallback là chèn " ^" / " v" bằng ASCII vào tiêu đề cột.
+     */
+    private final class SortIndicatorHeader implements TableCellRenderer {
+
+        private final TableCellRenderer delegate;
+
+        SortIndicatorHeader(TableCellRenderer delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override
+        public Component getTableCellRendererComponent(JTable source, Object value, boolean selected,
+                                                       boolean focused, int row, int column) {
+            Component c = delegate.getTableCellRendererComponent(
+                    source, value, selected, focused, row, column);
+            if (!(c instanceof JLabel label) || label.getIcon() != null) {
+                return c;   // theme đã có icon sort -> không chèn thêm, tránh 2 chỉ báo chồng nhau
+            }
+            SortOrder order = sortOrderOf(source.convertColumnIndexToModel(column));
+            if (order == SortOrder.ASCENDING) {
+                label.setText(label.getText() + "  ^");
+            } else if (order == SortOrder.DESCENDING) {
+                label.setText(label.getText() + "  v");
+            }
+            return c;
+        }
     }
 
     /** Nút tự vẽ nền để giữ được màu kể cả sau khi theme của Burp chạy. */
@@ -555,10 +831,11 @@ public final class ParamStormTab {
         }
     }
 
-    /** Trạng thái lọc; 4 chiều kết hợp bằng AND. */
+    /** Trạng thái lọc; 5 chiều kết hợp bằng AND. */
     private final class FilterState {
         String requestKey;
         String statusClass = "all";
+        String preset = ALL_PRESETS;
         String query = "";
         boolean onlyFlagged;
 
@@ -579,6 +856,19 @@ public final class ParamStormTab {
                     public boolean include(Entry<? extends ResultsTableModel, ? extends Integer> entry) {
                         String status = entry.getStringValue(ResultsTableModel.COL_STATUS);
                         return !status.isEmpty() && status.charAt(0) == wanted;
+                    }
+                });
+            }
+            if (!ALL_PRESETS.equals(preset)) {
+                // Lọc theo "payload có nằm trong preset này không". Một payload nằm ở nhiều preset
+                // (vd "'" có ở cả Special chars, SQLi, XPath) thì hiện ở cả mấy preset đó — bắn thì
+                // nó đã bị gộp làm một request rồi, không truy ngược được nó đến từ preset nào.
+                // Dòng REMOVE (payload "(remove)") không thuộc preset nào nên sẽ bị ẩn.
+                Set<String> members = new HashSet<>(payloadStore.payloadsOf(preset));
+                active.add(new RowFilter<>() {
+                    @Override
+                    public boolean include(Entry<? extends ResultsTableModel, ? extends Integer> entry) {
+                        return members.contains(entry.getStringValue(ResultsTableModel.COL_PAYLOAD));
                     }
                 });
             }

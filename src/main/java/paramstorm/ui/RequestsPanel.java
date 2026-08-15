@@ -2,150 +2,270 @@ package paramstorm.ui;
 
 import javax.swing.*;
 import java.awt.*;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.ToIntFunction;
 
 /**
- * Sidebar tab "Requests": dòng đầu là "All requests", dưới là từng request đã nạp.
- * Chọn một dòng sẽ đặt bộ lọc theo requestKey (null = tất cả).
+ * Sidebar tab "Requests": mỗi request là 1 card có checkbox riêng (có bắn hay không khi
+ * Fuzz) + click vào dòng để lọc bảng kết quả theo request đó và mở rộng xem param.
+ * Trong phần mở rộng, tick chọn param cụ thể muốn fuzz; không tick param nào nghĩa là
+ * fuzz toàn bộ param bóc được của request đó (hành vi mặc định).
  */
 final class RequestsPanel extends JPanel {
 
-    /**
-     * Một request đã nạp vào tool.
-     *
-     * @param fuzzPoints số param bóc được; 0 nghĩa là không có gì để fuzz
-     */
-    record Entry(String key, String method, String lib, String path, int fuzzPoints) {
+    /** Một request đã nạp vào tool, cùng danh sách tên param (query) bóc được. */
+    record Entry(String key, String method, String lib, String path, List<String> paramNames) {
+        int fuzzPoints() {
+            return paramNames.size();
+        }
     }
 
-    private final DefaultListModel<Entry> model = new DefaultListModel<>();
-    private final JList<Entry> list = new JList<>(model);
+    private final JPanel listBox = new ScrollFitPanel();
+    private final JCheckBox selectAll = new JCheckBox("All requests", true);
     private final Consumer<String> onSelect;
     private ToIntFunction<String> counter = key -> 0;
 
-    private static final Entry ALL = new Entry(null, "ALL", "All requests", "Xem tat ca ket qua", -1);
+    private final Map<String, Entry> entries = new LinkedHashMap<>();
+    private final Map<String, Boolean> included = new LinkedHashMap<>();
+    private final Map<String, Set<String>> selectedParams = new LinkedHashMap<>();
+    private final Map<String, JCheckBox> includeCheckboxes = new LinkedHashMap<>();
+    private final Map<String, JLabel> countLabels = new LinkedHashMap<>();
+    private final Map<String, JPanel> cardsByKey = new LinkedHashMap<>();
+    private String selectedKey;
 
     RequestsPanel(Consumer<String> onSelect) {
         super(new BorderLayout());
         this.onSelect = onSelect;
 
-        model.addElement(ALL);
-        list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        list.setCellRenderer(new EntryRenderer());
-        list.setSelectedIndex(0);
-        list.addListSelectionListener(e -> {
-            if (!e.getValueIsAdjusting()) {
-                Entry selected = list.getSelectedValue();
-                onSelect.accept(selected == null ? null : selected.key());
+        listBox.setLayout(new BoxLayout(listBox, BoxLayout.Y_AXIS));
+        listBox.setBorder(BorderFactory.createEmptyBorder(6, 6, 6, 6));
+
+        selectAll.setOpaque(false);
+        selectAll.setFont(selectAll.getFont().deriveFont(Font.BOLD, 11f));
+        selectAll.addActionListener(e -> {
+            boolean on = selectAll.isSelected();
+            for (String key : entries.keySet()) {
+                included.put(key, on);
+                JCheckBox cb = includeCheckboxes.get(key);
+                if (cb != null) {
+                    cb.setSelected(on);
+                }
             }
         });
 
-        add(new JScrollPane(list), BorderLayout.CENTER);
+        JPanel header = new JPanel(new BorderLayout());
+        header.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(0, 0, 1, 0, Palette.LINE),
+                BorderFactory.createEmptyBorder(6, 8, 6, 8)));
+        header.add(selectAll, BorderLayout.WEST);
+
+        add(header, BorderLayout.NORTH);
+        add(new JScrollPane(listBox), BorderLayout.CENTER);
     }
 
-    /** Nguồn đếm số dòng kết quả cho mỗi request (null key = tổng). */
+    /** Nguồn đếm số dòng kết quả cho mỗi request. */
     void setCounter(ToIntFunction<String> counter) {
         this.counter = counter;
     }
 
-    /** Cài lại renderer sau khi theme của Burp chạy (theme ghi đè renderer mặc định). */
-    void installRenderer() {
-        list.setCellRenderer(new EntryRenderer());
-    }
-
     void addEntry(Entry entry) {
-        model.addElement(entry);
+        entries.put(entry.key(), entry);
+        included.put(entry.key(), true);
+        selectedParams.put(entry.key(), new LinkedHashSet<>());
+
+        listBox.add(buildCard(entry));
+        listBox.add(Box.createVerticalStrut(5));
+        listBox.revalidate();
+        listBox.repaint();
     }
 
     List<Entry> entries() {
+        return new ArrayList<>(entries.values());
+    }
+
+    int requestCount() {
+        return entries.size();
+    }
+
+    /** Request đang được tick để bắn khi Start Fuzz, theo thứ tự nạp vào. */
+    List<Entry> includedEntries() {
         List<Entry> out = new ArrayList<>();
-        for (int i = 1; i < model.size(); i++) {
-            out.add(model.get(i));
+        for (Entry e : entries.values()) {
+            if (Boolean.TRUE.equals(included.get(e.key()))) {
+                out.add(e);
+            }
         }
         return out;
     }
 
-    int requestCount() {
-        return model.size() - 1;
+    /** Param được chọn riêng cho request này; rỗng = fuzz toàn bộ param bóc được. */
+    Set<String> selectedParamsFor(String key) {
+        return selectedParams.getOrDefault(key, Set.of());
     }
 
-    void selectAll() {
-        list.setSelectedIndex(0);
+    /** Bỏ highlight lọc theo request (gọi khi người dùng xoá chip filter). */
+    void clearFilterHighlight() {
+        selectedKey = null;
+        refreshHighlight();
     }
 
     void refreshCounts() {
-        list.repaint();
+        for (Map.Entry<String, JLabel> e : countLabels.entrySet()) {
+            e.getValue().setText(String.valueOf(counter.applyAsInt(e.getKey())));
+        }
     }
 
-    /** Dòng: chip method + tên lib + số kết quả, dòng dưới là path. */
-    private final class EntryRenderer extends JPanel implements ListCellRenderer<Entry> {
-
-        private final JLabel chip = new JLabel();
-        private final JLabel name = new JLabel();
-        private final JLabel count = new JLabel();
-        private final JLabel path = new JLabel();
-
-        EntryRenderer() {
-            super(new BorderLayout(0, 1));
-            setBorder(BorderFactory.createCompoundBorder(
-                    BorderFactory.createMatteBorder(0, 0, 1, 0, Palette.LINE),
-                    BorderFactory.createEmptyBorder(5, 8, 5, 8)));
-
-            chip.setOpaque(true);
-            chip.setForeground(Color.WHITE);
-            chip.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 10));
-            chip.setBorder(BorderFactory.createEmptyBorder(1, 5, 1, 5));
-            name.setFont(name.getFont().deriveFont(Font.BOLD, 12f));
-            count.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 11));
-            count.setForeground(Palette.MUTE);
-            path.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 11));
-            path.setForeground(Palette.MUTE);
-
-            JPanel top = new JPanel(new BorderLayout(6, 0));
-            top.setOpaque(false);
-            JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 5, 0));
-            left.setOpaque(false);
-            left.add(chip);
-            left.add(name);
-            top.add(left, BorderLayout.CENTER);
-            top.add(count, BorderLayout.EAST);
-
-            add(top, BorderLayout.NORTH);
-            add(path, BorderLayout.CENTER);
+    private void refreshHighlight() {
+        for (Map.Entry<String, JPanel> e : cardsByKey.entrySet()) {
+            boolean selected = e.getKey().equals(selectedKey);
+            e.getValue().setBackground(selected ? Palette.SELECTION : Palette.FIELD);
         }
+    }
 
-        @Override
-        public Component getListCellRendererComponent(JList<? extends Entry> jList, Entry value,
-                                                      int index, boolean selected, boolean focused) {
-            chip.setText(value.method());
-            chip.setBackground(value.key() == null ? Palette.STATUS_3XX : Palette.STATUS_2XX);
-            name.setText(value.lib());
+    private JPanel buildCard(Entry entry) {
+        String key = entry.key();
+        boolean hasParams = entry.fuzzPoints() > 0;
 
-            // Không có param nào thì nói thẳng, đừng để người dùng ngồi đoán vì sao bảng trống.
-            if (value.fuzzPoints() == 0) {
-                count.setText("no params");
-                count.setForeground(Palette.STATUS_4XX);
-                path.setText("Khong co query param de fuzz");
-                path.setForeground(Palette.STATUS_4XX);
-            } else {
-                count.setText(String.valueOf(counter.applyAsInt(value.key())));
-                count.setForeground(Palette.MUTE);
-                path.setText(ellipsize(value.path(), 34));
-                path.setForeground(Palette.MUTE);
+        JPanel card = new JPanel(new BorderLayout());
+        card.setBorder(BorderFactory.createLineBorder(Palette.BORDER));
+        card.setBackground(Palette.FIELD);
+        card.setAlignmentX(LEFT_ALIGNMENT);
+        card.setMaximumSize(new Dimension(Integer.MAX_VALUE, Integer.MAX_VALUE));
+        cardsByKey.put(key, card);
+
+        JCheckBox include = new JCheckBox();
+        include.setSelected(true);
+        include.setOpaque(false);
+        include.setToolTipText("Include this request when fuzzing");
+        include.addActionListener(e -> {
+            included.put(key, include.isSelected());
+            if (!include.isSelected()) {
+                selectAll.setSelected(false);
             }
+        });
+        includeCheckboxes.put(key, include);
 
-            setBackground(selected ? Palette.SELECTION : jList.getBackground());
-            Color fg = selected ? Palette.SEL_TEXT : jList.getForeground();
-            name.setForeground(fg);
-            setOpaque(true);
-            return this;
+        JLabel chip = new JLabel(entry.method());
+        chip.setOpaque(true);
+        chip.setForeground(Color.WHITE);
+        chip.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 10));
+        chip.setBorder(BorderFactory.createEmptyBorder(1, 5, 1, 5));
+        chip.setBackground(Palette.STATUS_2XX);
+
+        TruncatingLabel name = new TruncatingLabel();
+        name.setFont(name.getFont().deriveFont(Font.BOLD, 12f));
+        name.setFullText(entry.lib());
+
+        JPanel titleRow = new JPanel(new BorderLayout(5, 0));
+        titleRow.setOpaque(false);
+        titleRow.add(chip, BorderLayout.WEST);
+        titleRow.add(name, BorderLayout.CENTER);
+
+        JLabel count = new JLabel();
+        count.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 11));
+        count.setForeground(Palette.MUTE);
+        countLabels.put(key, count);
+
+        JLabel caret = new JLabel(hasParams ? ">" : "");
+        caret.setForeground(Palette.MUTE);
+
+        JPanel trailing = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+        trailing.setOpaque(false);
+        trailing.add(count);
+        trailing.add(caret);
+
+        JPanel header = new JPanel(new BorderLayout(6, 0));
+        header.setOpaque(false);
+        header.setBorder(BorderFactory.createEmptyBorder(5, 6, 5, 8));
+        header.add(include, BorderLayout.WEST);
+        header.add(titleRow, BorderLayout.CENTER);
+        header.add(trailing, BorderLayout.EAST);
+
+        TruncatingLabel pathLabel = new TruncatingLabel();
+        pathLabel.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 11));
+        pathLabel.setBorder(BorderFactory.createEmptyBorder(0, 6, 6, 8));
+        if (hasParams) {
+            pathLabel.setForeground(Palette.MUTE);
+            pathLabel.setFullText(entry.path());
+        } else {
+            pathLabel.setForeground(Palette.STATUS_4XX);
+            pathLabel.setFullText("No fuzzable param found");
         }
 
-        private String ellipsize(String text, int max) {
-            return text.length() <= max ? text : "..." + text.substring(text.length() - max + 3);
+        JPanel body = buildParamBody(entry);
+        body.setVisible(false);
+
+        JPanel centerStack = new JPanel();
+        centerStack.setOpaque(false);
+        centerStack.setLayout(new BoxLayout(centerStack, BoxLayout.Y_AXIS));
+        centerStack.add(pathLabel);
+        centerStack.add(body);
+
+        MouseAdapter selectAndExpand = new MouseAdapter() {
+            @Override
+            public void mouseClicked(MouseEvent e) {
+                selectedKey = key;
+                refreshHighlight();
+                onSelect.accept(key);
+                if (hasParams) {
+                    boolean open = !body.isVisible();
+                    body.setVisible(open);
+                    caret.setText(open ? "v" : ">");
+                    card.revalidate();
+                }
+            }
+        };
+        header.addMouseListener(selectAndExpand);
+        pathLabel.addMouseListener(selectAndExpand);
+
+        card.add(header, BorderLayout.NORTH);
+        card.add(centerStack, BorderLayout.CENTER);
+        return card;
+    }
+
+    private JPanel buildParamBody(Entry entry) {
+        JPanel list = new JPanel();
+        list.setLayout(new BoxLayout(list, BoxLayout.Y_AXIS));
+        list.setOpaque(false);
+        list.setBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, Palette.LINE));
+
+        JLabel hint = new JLabel("Leave unchecked to fuzz all params");
+        hint.setFont(hint.getFont().deriveFont(Font.PLAIN, 10f));
+        hint.setForeground(Palette.MUTE);
+        hint.setBorder(BorderFactory.createEmptyBorder(4, 10, 2, 6));
+        list.add(hint);
+
+        for (String param : entry.paramNames()) {
+            list.add(buildParamRow(entry.key(), param));
         }
+        return list;
+    }
+
+    private JPanel buildParamRow(String requestKey, String param) {
+        JCheckBox checkbox = new JCheckBox(param);
+        checkbox.setOpaque(false);
+        checkbox.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 11));
+        checkbox.addActionListener(e -> {
+            Set<String> set = selectedParams.computeIfAbsent(requestKey, k -> new LinkedHashSet<>());
+            if (checkbox.isSelected()) {
+                set.add(param);
+            } else {
+                set.remove(param);
+            }
+        });
+
+        JPanel row = new JPanel(new BorderLayout());
+        row.setOpaque(false);
+        row.setBorder(BorderFactory.createEmptyBorder(2, 10, 2, 6));
+        row.add(checkbox, BorderLayout.CENTER);
+        return row;
     }
 }

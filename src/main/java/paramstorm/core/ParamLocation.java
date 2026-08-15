@@ -1,5 +1,9 @@
 package paramstorm.core;
 
 public enum ParamLocation {
-    QUERY, FORM_BODY, JSON_BODY, COOKIE, HEADER
+    QUERY, FORM_BODY, JSON_BODY, COOKIE, HEADER,
+    /** Value của 1 field text thường trong multipart/form-data (không phải file). */
+    MULTIPART_FIELD,
+    /** Thuộc tính filename="..." của 1 part có file trong multipart/form-data. */
+    MULTIPART_FILENAME
 }

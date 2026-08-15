@@ -9,6 +9,7 @@ import paramstorm.core.*;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.*;
 import java.util.function.Consumer;
 
@@ -18,6 +19,8 @@ public final class FuzzEngine {
     private final MontoyaApi api;
     private final int threads;
     private final long delayMs;
+    private volatile boolean cancelled;
+    private volatile ExecutorService pool;
 
     public FuzzEngine(MontoyaApi api, int threads, long delayMs) {
         this.api = api;
@@ -25,27 +28,47 @@ public final class FuzzEngine {
         this.delayMs = delayMs;
     }
 
+    /** Yêu cầu dừng ngay: bỏ các request chưa bắn, cố interrupt request đang bắn dở. */
+    public void cancel() {
+        cancelled = true;
+        ExecutorService current = pool;
+        if (current != null) {
+            current.shutdownNow();
+        }
+    }
+
+    public boolean isCancelled() {
+        return cancelled;
+    }
+
     /**
      * @param requestKey  khoá request gốc, gắn vào từng kết quả để UI lọc theo request
      * @param rawBaseline raw request gốc
      * @param service     đích HTTP (host/port/tls) lấy từ request gốc trong Burp
      * @param payloads    tập payload đang chọn ở sidebar
+     * @param paramFilter tên param được chọn riêng cho request này; rỗng/null = fuzz hết
      * @param onResult    callback mỗi khi có 1 FuzzResult (để UI cập nhật dần)
      * @param onProgress  callback tiến độ (số variant đã xong, tổng số variant)
      */
     public void run(String requestKey, String rawBaseline, HttpService service, List<String> payloads,
-                    Consumer<FuzzResult> onResult, ProgressListener onProgress) {
+                    Set<String> paramFilter, Consumer<FuzzResult> onResult, ProgressListener onProgress) {
+        if (cancelled) {
+            return;
+        }
         RequestParts req = RequestParts.parse(rawBaseline);
-        List<FuzzPoint> points = new QueryParamExtractor().extract(req);
+        List<FuzzPoint> points = filterPoints(new ParamExtractor().extract(req), paramFilter);
         List<Variant> variants = new VariantGenerator().generate(req, points, payloads);
         Analyzer analyzer = new Analyzer();
 
         String label = req.requestLine();
         FuzzResult baseline = send(requestKey, rawBaseline, service, null, null, "", label);
 
-        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        pool = Executors.newFixedThreadPool(threads);
         List<Future<FuzzResult>> futures = new ArrayList<>();
         for (Variant v : variants) {
+            if (cancelled) {
+                break;
+            }
             futures.add(pool.submit(() -> {
                 if (delayMs > 0) {
                     Thread.sleep(delayMs);
@@ -59,6 +82,10 @@ public final class FuzzEngine {
         java.util.Map<String, List<FuzzResult>> byParam = new java.util.LinkedHashMap<>();
         int done = 0;
         for (Future<FuzzResult> f : futures) {
+            if (cancelled) {
+                f.cancel(true);
+                continue;
+            }
             try {
                 FuzzResult r = f.get();
                 analyzer.markBaselineDiff(baseline, r);
@@ -66,7 +93,7 @@ public final class FuzzEngine {
                     byParam.computeIfAbsent(r.point().name(), k -> new ArrayList<>()).add(r);
                 }
                 onResult.accept(r);
-            } catch (InterruptedException | ExecutionException e) {
+            } catch (InterruptedException | ExecutionException | CancellationException e) {
                 api.logging().logToError("Variant failed: " + e.getMessage());
             }
             onProgress.onProgress(++done, futures.size());
@@ -76,11 +103,19 @@ public final class FuzzEngine {
         }
     }
 
-    /** Số variant sẽ bắn cho một request với tập payload cho trước (để tính tiến độ). */
-    public static int variantCount(String rawBaseline, List<String> payloads) {
+    /** Số variant sẽ bắn cho một request với tập payload + param filter cho trước (để tính tiến độ). */
+    public static int variantCount(String rawBaseline, List<String> payloads, Set<String> paramFilter) {
         RequestParts req = RequestParts.parse(rawBaseline);
-        List<FuzzPoint> points = new QueryParamExtractor().extract(req);
+        List<FuzzPoint> points = filterPoints(new ParamExtractor().extract(req), paramFilter);
         return new VariantGenerator().generate(req, points, payloads).size();
+    }
+
+    /** paramFilter rỗng/null nghĩa là không lọc — fuzz toàn bộ param bóc được. */
+    private static List<FuzzPoint> filterPoints(List<FuzzPoint> points, Set<String> paramFilter) {
+        if (paramFilter == null || paramFilter.isEmpty()) {
+            return points;
+        }
+        return points.stream().filter(p -> paramFilter.contains(p.name())).toList();
     }
 
     private FuzzResult send(String requestKey, String raw, HttpService service, FuzzPoint point,

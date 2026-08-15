@@ -1,30 +1,97 @@
 package paramstorm.core;
 
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Dựng lại raw request sau khi thay/append/xóa một query param. */
+/** Dựng lại raw request sau khi thay/append/xóa một param, ở QUERY / FORM_BODY / multipart / JSON. */
 public final class RequestMutator {
 
     public String mutate(RequestParts req, FuzzPoint point, MutationType type, String payload) {
-        if (point.location() != ParamLocation.QUERY) {
-            throw new IllegalArgumentException("Milestone 1 chỉ hỗ trợ QUERY");
-        }
+        return switch (point.location()) {
+            case QUERY -> mutateQuery(req, point, type, payload);
+            case FORM_BODY -> mutateFormBody(req, point, type, payload);
+            case MULTIPART_FIELD -> mutateMultipart(req, point, type, payload, false);
+            case MULTIPART_FILENAME -> mutateMultipart(req, point, type, payload, true);
+            case JSON_BODY -> mutateJsonBody(req, point, type, payload);
+            default -> throw new IllegalArgumentException("Chưa hỗ trợ vị trí: " + point.location());
+        };
+    }
+
+    private String mutateJsonBody(RequestParts req, FuzzPoint point, MutationType type, String payload) {
+        String newBody = JsonLeafParser.mutate(req.body(), point.name(), type, payload);
+        return req.withBody(newBody).toRaw();
+    }
+
+    private String mutateQuery(RequestParts req, FuzzPoint point, MutationType type, String payload) {
         String[] parts = req.requestLine().split(" ");
         String target = parts[1];
         int q = target.indexOf('?');
         String path = q < 0 ? target : target.substring(0, q);
         String query = q < 0 ? "" : target.substring(q + 1);
 
+        // URL-encode payload trước khi chèn vào query string, không thì ký tự đặc biệt
+        // (space, &, #, %...) sẽ làm sai lệch request line hoặc bị hiểu nhầm thành param khác.
+        List<String> rebuilt = mutatePairs(query, point.name(), type, urlEncode(payload));
+        String newQuery = String.join("&", rebuilt);
+        String newTarget = newQuery.isEmpty() ? path : path + "?" + newQuery;
+        parts[1] = newTarget;
+        return req.withRequestLine(String.join(" ", parts)).toRaw();
+    }
+
+    private static String urlEncode(String value) {
+        return URLEncoder.encode(value, StandardCharsets.UTF_8);
+    }
+
+    private String mutateFormBody(RequestParts req, FuzzPoint point, MutationType type, String payload) {
+        List<String> rebuilt = mutatePairs(req.body(), point.name(), type, payload);
+        return req.withBody(String.join("&", rebuilt)).toRaw();
+    }
+
+    /**
+     * @param filename true = fuzz filename="..." của part file (MULTIPART_FILENAME);
+     *                  false = fuzz value của field thường (MULTIPART_FIELD).
+     */
+    private String mutateMultipart(RequestParts req, FuzzPoint point, MutationType type,
+                                    String payload, boolean filename) {
+        String boundary = MultipartParamExtractor.boundaryOf(req);
+        MultipartBody multipart = MultipartBody.parse(req.body(), boundary);
+        List<MultipartBody.Part> rebuilt = new ArrayList<>();
+        for (MultipartBody.Part p : multipart.parts()) {
+            if (!p.name().equals(point.name()) || p.isFile() != filename) {
+                rebuilt.add(p);
+                continue;
+            }
+            if (filename) {
+                switch (type) {
+                    case REPLACE -> rebuilt.add(p.withFilename(payload));
+                    case APPEND -> rebuilt.add(p.withFilename(p.filename() + payload));
+                    case REMOVE -> rebuilt.add(p.withFilename(null)); // bỏ thuộc tính filename, thành field thường
+                }
+            } else {
+                switch (type) {
+                    case REPLACE -> rebuilt.add(p.withContent(payload));
+                    case APPEND -> rebuilt.add(p.withContent(p.content() + payload));
+                    case REMOVE -> { /* bỏ hẳn field này */ }
+                }
+            }
+        }
+        String newBody = multipart.withParts(rebuilt).toRaw();
+        return req.withBody(newBody).toRaw();
+    }
+
+    /** Thay/append/xóa 1 param trong chuỗi "a=1&b=2", giữ nguyên các param khác. */
+    private List<String> mutatePairs(String source, String paramName, MutationType type, String payload) {
         List<String> rebuilt = new ArrayList<>();
-        for (String pair : query.split("&")) {
+        for (String pair : source.split("&")) {
             if (pair.isEmpty()) {
                 continue;
             }
             int eq = pair.indexOf('=');
             String name = eq >= 0 ? pair.substring(0, eq) : pair;
             String value = eq >= 0 ? pair.substring(eq + 1) : "";
-            if (!name.equals(point.name())) {
+            if (!name.equals(paramName)) {
                 rebuilt.add(pair);
                 continue;
             }
@@ -34,9 +101,6 @@ public final class RequestMutator {
                 case REMOVE -> { /* bỏ qua param này */ }
             }
         }
-        String newQuery = String.join("&", rebuilt);
-        String newTarget = newQuery.isEmpty() ? path : path + "?" + newQuery;
-        parts[1] = newTarget;
-        return req.withRequestLine(String.join(" ", parts)).toRaw();
+        return rebuilt;
     }
 }

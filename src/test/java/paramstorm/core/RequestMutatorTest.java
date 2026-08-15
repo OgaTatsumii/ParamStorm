@@ -10,17 +10,25 @@ class RequestMutatorTest {
     }
 
     @Test
-    void replaceChangesOnlyTargetValue() {
+    void replaceUrlEncodesThePayload() {
         FuzzPoint p = new FuzzPoint(ParamLocation.QUERY, "id", "1");
         String out = new RequestMutator().mutate(req(), p, MutationType.REPLACE, "%00");
-        assertTrue(out.startsWith("GET /search?q=abc&id=%00 HTTP/1.1"));
+        // '%' trong payload cũng bị encode (thành %25) để không bị hiểu nhầm là 1 escape khác.
+        assertTrue(out.startsWith("GET /search?q=abc&id=%2500 HTTP/1.1"));
     }
 
     @Test
-    void appendKeepsOriginalValue() {
+    void appendKeepsOriginalValueAndEncodesOnlyThePayload() {
         FuzzPoint p = new FuzzPoint(ParamLocation.QUERY, "id", "1");
         String out = new RequestMutator().mutate(req(), p, MutationType.APPEND, "'");
-        assertTrue(out.startsWith("GET /search?q=abc&id=1' HTTP/1.1"));
+        assertTrue(out.startsWith("GET /search?q=abc&id=1%27 HTTP/1.1"));
+    }
+
+    @Test
+    void encodesCharactersThatWouldBreakTheQueryString() {
+        FuzzPoint p = new FuzzPoint(ParamLocation.QUERY, "id", "1");
+        String out = new RequestMutator().mutate(req(), p, MutationType.REPLACE, "a&b=c #x");
+        assertTrue(out.startsWith("GET /search?q=abc&id=a%26b%3Dc+%23x HTTP/1.1"));
     }
 
     @Test
@@ -28,5 +36,32 @@ class RequestMutatorTest {
         FuzzPoint p = new FuzzPoint(ParamLocation.QUERY, "id", "1");
         String out = new RequestMutator().mutate(req(), p, MutationType.REMOVE, "");
         assertTrue(out.startsWith("GET /search?q=abc HTTP/1.1"));
+    }
+
+    private RequestParts formReq() {
+        return RequestParts.parse("POST / HTTP/1.1\r\nHost: x\r\n"
+                + "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: 12\r\n\r\nip=127.0.0.1");
+    }
+
+    @Test
+    void replaceChangesFormBodyValue() {
+        FuzzPoint p = new FuzzPoint(ParamLocation.FORM_BODY, "ip", "127.0.0.1");
+        String out = new RequestMutator().mutate(formReq(), p, MutationType.REPLACE, "'");
+        assertTrue(out.endsWith("ip='"));
+    }
+
+    @Test
+    void formBodyMutationUpdatesContentLength() {
+        FuzzPoint p = new FuzzPoint(ParamLocation.FORM_BODY, "ip", "127.0.0.1");
+        String out = new RequestMutator().mutate(formReq(), p, MutationType.REPLACE, "x");
+        assertTrue(out.contains("Content-Length: 4"));
+        assertTrue(out.endsWith("ip=x"));
+    }
+
+    @Test
+    void removeDropsFormBodyParam() {
+        FuzzPoint p = new FuzzPoint(ParamLocation.FORM_BODY, "ip", "127.0.0.1");
+        String out = new RequestMutator().mutate(formReq(), p, MutationType.REMOVE, "");
+        assertTrue(out.endsWith("Content-Length: 0\r\n\r\n"));
     }
 }

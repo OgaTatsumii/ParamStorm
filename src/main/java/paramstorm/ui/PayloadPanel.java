@@ -3,8 +3,6 @@ package paramstorm.ui;
 import paramstorm.core.PayloadStore;
 
 import javax.swing.*;
-import javax.swing.event.DocumentEvent;
-import javax.swing.event.DocumentListener;
 import java.awt.*;
 import java.awt.datatransfer.DataFlavor;
 import java.awt.datatransfer.StringSelection;
@@ -14,57 +12,96 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Set;
 import java.util.function.IntSupplier;
 
 /**
- * Sidebar tab "Payloads": chọn preset, sửa payload, thêm custom, import .txt.
- * Tập payload đang dùng = union(preset đang chọn) ∪ custom, đã loại trùng, giữ thứ tự.
+ * Sidebar tab "Payloads": chọn preset, sửa payload, import .txt thành preset mới.
+ * Import quy ước: dòng đầu file = tên preset, các dòng sau = payload của preset đó.
  */
 final class PayloadPanel extends JPanel {
 
     private final PayloadStore store;
-    private final JPanel setsBox = new JPanel();
-    private final JTextArea customArea = new JTextArea();
-    private final JLabel customHeading = new JLabel("CUSTOM PAYLOADS · 0 lines");
+    private final JPanel setsBox = new ScrollFitPanel();
     private final JLabel totalsLabel = new JLabel();
     private final IntSupplier requestCount;
+    private final Runnable onPresetsChanged;
+    /** Chặn callback trong lúc dựng panel: lúc đó tab chứa nó còn đang lắp dở. */
+    private boolean built;
 
-    PayloadPanel(PayloadStore store, IntSupplier requestCount) {
+    PayloadPanel(PayloadStore store, IntSupplier requestCount, Runnable onPresetsChanged) {
         super(new BorderLayout());
         this.store = store;
         this.requestCount = requestCount;
+        this.onPresetsChanged = onPresetsChanged;
 
         setsBox.setLayout(new BoxLayout(setsBox, BoxLayout.Y_AXIS));
         setsBox.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
 
-        JPanel content = new JPanel();
-        content.setLayout(new BoxLayout(content, BoxLayout.Y_AXIS));
-        content.add(heading("PRESET SETS"));
-        content.add(setsBox);
-        content.add(buildCustomSection());
-        content.add(buildImportSection());
-        content.add(Box.createVerticalGlue());
+        JPanel presetsSection = new JPanel(new BorderLayout());
+        presetsSection.add(buildPresetsHeader(), BorderLayout.NORTH);
+        presetsSection.add(new JScrollPane(setsBox), BorderLayout.CENTER);
 
-        add(new JScrollPane(content), BorderLayout.CENTER);
+        // GridBagLayout với weighty chia tỉ lệ không gian dư cho cả 2 khối; nếu dùng
+        // BorderLayout(CENTER=presets, SOUTH=import) thì SOUTH luôn bị ép về preferred-height,
+        // toàn bộ chỗ trống dư ra dồn hết cho presets -> khối Upload lúc nào cũng nhỏ xíu.
+        JPanel content = new JPanel(new GridBagLayout());
+        GridBagConstraints gbc = new GridBagConstraints();
+        gbc.gridx = 0;
+        gbc.fill = GridBagConstraints.BOTH;
+        gbc.weightx = 1;
+
+        gbc.gridy = 0;
+        gbc.weighty = 0.6;
+        content.add(presetsSection, gbc);
+
+        gbc.gridy = 1;
+        gbc.weighty = 0.4;
+        content.add(buildImportSection(), gbc);
+
+        add(content, BorderLayout.CENTER);
         add(buildFooter(), BorderLayout.SOUTH);
 
         rebuildSets();
         updateTotals();
+        built = true;
     }
 
-    private static JLabel heading(String text) {
-        JLabel label = new JLabel(text);
+    /** Dòng tiêu đề "PRESET SETS" + nút bật hết tất cả preset cùng lúc. */
+    private JPanel buildPresetsHeader() {
+        JLabel label = new JLabel("PRESET SETS");
         label.setFont(label.getFont().deriveFont(Font.PLAIN, 11f));
         label.setForeground(Palette.MUTE);
-        label.setBorder(BorderFactory.createEmptyBorder(8, 10, 2, 10));
-        label.setAlignmentX(LEFT_ALIGNMENT);
-        return label;
+
+        JButton selectAll = new JButton("Select all");
+        selectAll.setBorderPainted(false);
+        selectAll.setContentAreaFilled(false);
+        selectAll.setForeground(Palette.ACCENT);
+        selectAll.setFont(selectAll.getFont().deriveFont(Font.PLAIN, 11f));
+        selectAll.setMargin(new Insets(0, 0, 0, 0));
+        selectAll.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        selectAll.addActionListener(e -> {
+            for (String name : store.groupNames()) {
+                store.setGroupEnabled(name, true);
+            }
+            rebuildSets();
+            updateTotals();
+        });
+
+        JPanel row = new JPanel(new BorderLayout());
+        row.setOpaque(false);
+        row.setBorder(BorderFactory.createEmptyBorder(6, 10, 2, 6));
+        row.setAlignmentX(LEFT_ALIGNMENT);
+        row.add(label, BorderLayout.WEST);
+        row.add(selectAll, BorderLayout.EAST);
+        return row;
     }
 
-    /** Vẽ lại toàn bộ danh sách preset (gọi khi payload trong set thay đổi). */
+    /**
+     * Vẽ lại toàn bộ danh sách preset (gọi khi payload trong set thay đổi).
+     * Đây cũng là chỗ duy nhất mọi thay đổi cấu trúc preset đi qua (import / xoá preset /
+     * thêm-xoá payload), nên báo luôn ra ngoài để ô lọc theo preset cập nhật theo.
+     */
     private void rebuildSets() {
         setsBox.removeAll();
         for (String name : store.groupNames()) {
@@ -73,6 +110,9 @@ final class PayloadPanel extends JPanel {
         }
         setsBox.revalidate();
         setsBox.repaint();
+        if (built) {
+            onPresetsChanged.run();
+        }
     }
 
     private JPanel buildSetCard(String name) {
@@ -92,35 +132,71 @@ final class PayloadPanel extends JPanel {
             updateTotals();
         });
 
-        JLabel title = new JLabel(name);
+        TruncatingLabel title = new TruncatingLabel();
         title.setFont(title.getFont().deriveFont(Font.BOLD, 12f));
+        title.setFullText(name);
+
         JLabel count = new JLabel(String.valueOf(payloads.size()));
         count.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 11));
         count.setForeground(Palette.MUTE);
         JLabel caret = new JLabel(">");
         caret.setForeground(Palette.MUTE);
 
+        JPanel trailing = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+        trailing.setOpaque(false);
+        trailing.add(count);
+        trailing.add(caret);
+
         JPanel header = new JPanel(new BorderLayout(6, 0));
         header.setOpaque(false);
         header.setBorder(BorderFactory.createEmptyBorder(4, 4, 4, 8));
-        JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
-        left.setOpaque(false);
-        left.add(include);
-        left.add(title);
-        left.add(count);
-        header.add(left, BorderLayout.CENTER);
-        header.add(caret, BorderLayout.EAST);
+        header.add(include, BorderLayout.WEST);
+        header.add(title, BorderLayout.CENTER);
+        header.add(trailing, BorderLayout.EAST);
 
         JPanel body = buildSetBody(name);
         body.setVisible(false);
 
+        JMenuItem deleteItem = new JMenuItem("Delete preset");
+        deleteItem.addActionListener(e -> {
+            int confirm = JOptionPane.showConfirmDialog(this,
+                    "Delete preset \"" + name + "\"? This cannot be undone.",
+                    "ParamStorm", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
+            if (confirm == JOptionPane.YES_OPTION) {
+                store.removeGroup(name);
+                rebuildSets();
+                updateTotals();
+            }
+        });
+        JPopupMenu contextMenu = new JPopupMenu();
+        contextMenu.add(deleteItem);
+
         header.addMouseListener(new MouseAdapter() {
             @Override
             public void mouseClicked(MouseEvent e) {
+                if (!SwingUtilities.isLeftMouseButton(e)) {
+                    return;
+                }
                 boolean open = !body.isVisible();
                 body.setVisible(open);
                 caret.setText(open ? "v" : ">");
                 card.revalidate();
+            }
+
+            @Override
+            public void mousePressed(MouseEvent e) {
+                maybeShowPopup(e);
+            }
+
+            @Override
+            public void mouseReleased(MouseEvent e) {
+                maybeShowPopup(e);
+            }
+
+            private void maybeShowPopup(MouseEvent e) {
+                if (e.isPopupTrigger()) {
+                    contextMenu.show(e.getComponent(), e.getX(), e.getY());
+                }
             }
         });
 
@@ -152,14 +228,15 @@ final class PayloadPanel extends JPanel {
         number.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 11));
         number.setForeground(Palette.MUTE);
 
-        JLabel text = new JLabel(payload);
+        TruncatingLabel text = new TruncatingLabel();
         text.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 11));
+        text.setFullText(payload);
 
         JButton delete = new JButton("x");
         delete.setFont(delete.getFont().deriveFont(Font.BOLD, 10f));
         delete.setForeground(Palette.ERR_TEXT);
         delete.setMargin(new Insets(0, 3, 0, 3));
-        delete.setToolTipText("Xoa payload nay");
+        delete.setToolTipText("Delete this payload");
         delete.addActionListener(e -> {
             store.removePayload(setName, payload);
             rebuildSets();
@@ -175,7 +252,7 @@ final class PayloadPanel extends JPanel {
     private JPanel buildAddRow(String setName) {
         JTextField input = new JTextField();
         input.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 11));
-        input.setToolTipText("Them vao " + setName);
+        input.setToolTipText("Add to " + setName);
         JButton add = new JButton("+");
         add.setMargin(new Insets(0, 6, 0, 6));
 
@@ -199,41 +276,23 @@ final class PayloadPanel extends JPanel {
         return row;
     }
 
-    private JPanel buildCustomSection() {
-        customArea.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 11));
-        customArea.setRows(6);
-        customArea.getDocument().addDocumentListener(new DocumentListener() {
-            @Override public void insertUpdate(DocumentEvent e) { onCustomChanged(); }
-            @Override public void removeUpdate(DocumentEvent e) { onCustomChanged(); }
-            @Override public void changedUpdate(DocumentEvent e) { onCustomChanged(); }
-        });
-
-        customHeading.setFont(customHeading.getFont().deriveFont(Font.PLAIN, 11f));
-        customHeading.setForeground(Palette.MUTE);
-
-        JPanel panel = new JPanel(new BorderLayout(0, 2));
-        panel.setBorder(BorderFactory.createEmptyBorder(8, 10, 4, 10));
-        panel.setAlignmentX(LEFT_ALIGNMENT);
-        panel.add(customHeading, BorderLayout.NORTH);
-        JScrollPane scroll = new JScrollPane(customArea);
-        scroll.setPreferredSize(new Dimension(200, 96));
-        panel.add(scroll, BorderLayout.CENTER);
-        return panel;
-    }
-
     private JPanel buildImportSection() {
-        JButton drop = new JButton("Load tu file .txt (bam hoac keo-tha)");
-        drop.setFont(drop.getFont().deriveFont(Font.PLAIN, 11f));
-        drop.setForeground(Palette.DIM);
-        drop.setBorder(BorderFactory.createDashedBorder(Palette.BORDER, 1, 3, 2, true));
-        drop.setContentAreaFilled(false);
+        JButton drop = new DropButton("Upload .txt (drag & drop or click)");
         drop.addActionListener(e -> chooseFile());
         drop.setTransferHandler(new FileDropHandler());
 
-        JPanel panel = new JPanel(new BorderLayout());
-        panel.setBorder(BorderFactory.createEmptyBorder(0, 10, 8, 10));
+        JLabel hint = new JLabel("First line = preset name, next lines = its payloads");
+        hint.setFont(hint.getFont().deriveFont(Font.PLAIN, 10f));
+        hint.setForeground(Palette.MUTE);
+        hint.setBorder(BorderFactory.createEmptyBorder(4, 2, 0, 0));
+
+        JPanel panel = new JPanel(new BorderLayout(0, 4));
+        panel.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(1, 0, 0, 0, Palette.BORDER),
+                BorderFactory.createEmptyBorder(10, 10, 8, 10)));
         panel.setAlignmentX(LEFT_ALIGNMENT);
         panel.add(drop, BorderLayout.CENTER);
+        panel.add(hint, BorderLayout.SOUTH);
         return panel;
     }
 
@@ -264,43 +323,34 @@ final class PayloadPanel extends JPanel {
         }
     }
 
+    /** Dòng đầu file = tên preset mới, các dòng sau = payload của preset đó. */
     private void importFile(File file) {
         try {
             List<String> lines = Files.readAllLines(file.toPath()).stream()
-                    .filter(line -> !line.isBlank())
+                    .map(String::trim)
+                    .filter(line -> !line.isEmpty())
                     .toList();
-            StringBuilder sb = new StringBuilder(customArea.getText());
-            if (sb.length() > 0 && sb.charAt(sb.length() - 1) != '\n') {
-                sb.append('\n');
+            if (lines.size() < 2) {
+                JOptionPane.showMessageDialog(this,
+                        "File needs at least 2 lines: first line is the preset name, "
+                                + "the rest are its payloads.",
+                        "ParamStorm", JOptionPane.WARNING_MESSAGE);
+                return;
             }
-            lines.forEach(line -> sb.append(line).append('\n'));
-            customArea.setText(sb.toString());
+            String name = lines.get(0);
+            List<String> payloads = lines.subList(1, lines.size());
+            store.addGroup(name, payloads);
+            rebuildSets();
+            updateTotals();
         } catch (IOException ex) {
-            JOptionPane.showMessageDialog(this, "Khong doc duoc file: " + ex.getMessage(),
+            JOptionPane.showMessageDialog(this, "Could not read file: " + ex.getMessage(),
                     "ParamStorm", JOptionPane.ERROR_MESSAGE);
         }
     }
 
-    private void onCustomChanged() {
-        customHeading.setText("CUSTOM PAYLOADS · " + customLines().size() + " lines");
-        updateTotals();
-    }
-
-    private List<String> customLines() {
-        List<String> out = new ArrayList<>();
-        for (String line : customArea.getText().split("\n")) {
-            if (!line.isBlank()) {
-                out.add(line.trim());
-            }
-        }
-        return out;
-    }
-
-    /** Tập payload đang dùng: preset đang chọn + custom, loại trùng, giữ thứ tự. */
+    /** Tập payload đang dùng: toàn bộ preset đang bật, loại trùng, giữ thứ tự. */
     List<String> activePayloads() {
-        Set<String> merged = new LinkedHashSet<>(store.activePayloads());
-        merged.addAll(customLines());
-        return new ArrayList<>(merged);
+        return new ArrayList<>(store.activePayloads());
     }
 
     private void updateTotals() {
@@ -360,6 +410,38 @@ final class PayloadPanel extends JPanel {
             } catch (Exception ex) {
                 return false;
             }
+        }
+    }
+
+    /**
+     * Nút import tự vẽ nền + viền chấm gạch, giữ được style kể cả sau khi
+     * applyThemeToComponent của Burp chạy (theme ghi đè border/background mặc định của JButton).
+     */
+    private static final class DropButton extends JButton {
+        DropButton(String text) {
+            super(text);
+            setFont(getFont().deriveFont(Font.PLAIN, 11f));
+            setForeground(Palette.DIM);
+            setContentAreaFilled(false);
+            setBorderPainted(false);
+            setFocusPainted(false);
+            setOpaque(false);
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            setBorder(BorderFactory.createEmptyBorder(20, 8, 20, 8));
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g2.setColor(Palette.FIELD);
+            g2.fillRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 6, 6);
+            g2.setColor(Palette.BORDER);
+            g2.setStroke(new BasicStroke(1f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND, 0,
+                    new float[]{4f, 3f}, 0));
+            g2.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 6, 6);
+            g2.dispose();
+            super.paintComponent(g);
         }
     }
 }

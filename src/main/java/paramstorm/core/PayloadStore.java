@@ -111,6 +111,12 @@ public final class PayloadStore {
         enabled.put(name, true);
     }
 
+    /** Xoá hẳn một nhóm (kể cả nhóm mặc định); không tồn tại thì bỏ qua. */
+    public void removeGroup(String name) {
+        groups.remove(name);
+        enabled.remove(name);
+    }
+
     public void setGroupEnabled(String name, boolean on) {
         if (groups.containsKey(name)) {
             enabled.put(name, on);

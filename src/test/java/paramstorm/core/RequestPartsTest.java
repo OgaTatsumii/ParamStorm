@@ -33,4 +33,12 @@ class RequestPartsTest {
         assertEquals("name=joe", p.body());
         assertEquals(raw, p.toRaw());
     }
+
+    @Test
+    void withBodyUpdatesContentLengthHeader() {
+        String raw = "POST /a HTTP/1.1\r\nHost: x\r\nContent-Length: 8\r\n\r\nname=joe";
+        RequestParts p = RequestParts.parse(raw).withBody("name=alexander");
+        assertEquals("name=alexander", p.body());
+        assertTrue(p.toRaw().contains("Content-Length: 14"));
+    }
 }

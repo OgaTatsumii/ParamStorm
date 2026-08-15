@@ -1,5 +1,6 @@
 package paramstorm.core;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -44,6 +45,20 @@ public final class RequestParts {
 
     public RequestParts withRequestLine(String newLine) {
         return new RequestParts(newLine, headers, body);
+    }
+
+    /** Đổi body và cập nhật lại header Content-Length cho khớp (nếu request có header đó). */
+    public RequestParts withBody(String newBody) {
+        int newLength = newBody.getBytes(StandardCharsets.UTF_8).length;
+        List<String> newHeaders = new ArrayList<>(headers.size());
+        for (String h : headers) {
+            if (h.regionMatches(true, 0, "Content-Length:", 0, "Content-Length:".length())) {
+                newHeaders.add("Content-Length: " + newLength);
+            } else {
+                newHeaders.add(h);
+            }
+        }
+        return new RequestParts(requestLine, newHeaders, newBody);
     }
 
     public String toRaw() {
