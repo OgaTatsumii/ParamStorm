@@ -51,12 +51,13 @@ public final class FuzzEngine {
      * @param onProgress  callback tiến độ (số variant đã xong, tổng số variant)
      */
     public void run(String requestKey, String rawBaseline, HttpService service, List<String> payloads,
-                    Set<String> paramFilter, Consumer<FuzzResult> onResult, ProgressListener onProgress) {
+                    Set<String> paramFilter, List<FuzzPoint> manualPoints,
+                    Consumer<FuzzResult> onResult, ProgressListener onProgress) {
         if (cancelled) {
             return;
         }
         RequestParts req = RequestParts.parse(rawBaseline);
-        List<FuzzPoint> points = filterPoints(new ParamExtractor().extract(req), paramFilter);
+        List<FuzzPoint> points = pointsToFuzz(req, paramFilter, manualPoints);
         List<Variant> variants = new VariantGenerator().generate(req, points, payloads);
         Analyzer analyzer = new Analyzer();
 
@@ -104,14 +105,23 @@ public final class FuzzEngine {
     }
 
     /** Số variant sẽ bắn cho một request với tập payload + param filter cho trước (để tính tiến độ). */
-    public static int variantCount(String rawBaseline, List<String> payloads, Set<String> paramFilter) {
+    public static int variantCount(String rawBaseline, List<String> payloads,
+                                   Set<String> paramFilter, List<FuzzPoint> manualPoints) {
         RequestParts req = RequestParts.parse(rawBaseline);
-        List<FuzzPoint> points = filterPoints(new ParamExtractor().extract(req), paramFilter);
+        List<FuzzPoint> points = pointsToFuzz(req, paramFilter, manualPoints);
         return new VariantGenerator().generate(req, points, payloads).size();
     }
 
-    /** paramFilter rỗng/null nghĩa là không lọc — fuzz toàn bộ param bóc được. */
-    private static List<FuzzPoint> filterPoints(List<FuzzPoint> points, Set<String> paramFilter) {
+    /**
+     * Điểm sẽ fuzz: nếu có manualPoints (vd vùng bôi đen) thì dùng đúng nó, không tự bóc param;
+     * ngược lại tự bóc mọi param rồi lọc theo paramFilter (rỗng/null = fuzz hết).
+     */
+    private static List<FuzzPoint> pointsToFuzz(RequestParts req, Set<String> paramFilter,
+                                                List<FuzzPoint> manualPoints) {
+        if (manualPoints != null && !manualPoints.isEmpty()) {
+            return manualPoints;
+        }
+        List<FuzzPoint> points = new ParamExtractor().extract(req);
         if (paramFilter == null || paramFilter.isEmpty()) {
             return points;
         }

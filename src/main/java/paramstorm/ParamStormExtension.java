@@ -19,7 +19,7 @@ public class ParamStormExtension implements BurpExtension {
             tab.applyTheme();
             api.userInterface().registerSuiteTab("ParamStorm", tab.uiComponent());
             api.userInterface().registerContextMenuItemsProvider(
-                    new SendToContextMenu(tab::addRequests));
+                    new SendToContextMenu(tab::addRequests, tab::addSelectionRequest));
             api.logging().logToOutput("ParamStorm loaded");
         });
     }

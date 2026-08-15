@@ -64,4 +64,42 @@ class RequestMutatorTest {
         String out = new RequestMutator().mutate(formReq(), p, MutationType.REMOVE, "");
         assertTrue(out.endsWith("Content-Length: 0\r\n\r\n"));
     }
+
+    // ---- Selection (bôi đen một đoạn để fuzz) ----
+
+    private static final String SEL_RAW = "GET /a?id=1 HTTP/1.1\r\nHost: x\r\n\r\n";
+
+    @Test
+    void selectionReplaceSwapsHighlightedText() {
+        int start = SEL_RAW.indexOf("=1") + 1;   // vị trí ký tự "1"
+        FuzzPoint p = FuzzPoint.selection(start, start + 1, "1");
+        String out = new RequestMutator().mutate(RequestParts.parse(SEL_RAW), p, MutationType.REPLACE, "PWN");
+        assertTrue(out.startsWith("GET /a?id=PWN HTTP/1.1"), out);
+    }
+
+    @Test
+    void selectionAppendKeepsOriginalText() {
+        int start = SEL_RAW.indexOf("=1") + 1;
+        FuzzPoint p = FuzzPoint.selection(start, start + 1, "1");
+        String out = new RequestMutator().mutate(RequestParts.parse(SEL_RAW), p, MutationType.APPEND, "'");
+        assertTrue(out.startsWith("GET /a?id=1' HTTP/1.1"), out);
+    }
+
+    @Test
+    void selectionRemoveDeletesHighlightedText() {
+        int start = SEL_RAW.indexOf("=1") + 1;
+        FuzzPoint p = FuzzPoint.selection(start, start + 1, "1");
+        String out = new RequestMutator().mutate(RequestParts.parse(SEL_RAW), p, MutationType.REMOVE, "");
+        assertTrue(out.startsWith("GET /a?id= HTTP/1.1"), out);
+    }
+
+    @Test
+    void selectionInBodyUpdatesContentLength() {
+        String raw = "POST /a HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r\n\r\nid=1";
+        int start = raw.length() - 1;   // ký tự "1" cuối body
+        FuzzPoint p = FuzzPoint.selection(start, start + 1, "1");
+        String out = new RequestMutator().mutate(RequestParts.parse(raw), p, MutationType.REPLACE, "ABCD");
+        assertTrue(out.endsWith("id=ABCD"), out);
+        assertTrue(out.contains("Content-Length: 7"), out);   // "id=ABCD" = 7 byte
+    }
 }

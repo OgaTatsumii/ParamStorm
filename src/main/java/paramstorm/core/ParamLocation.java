@@ -5,5 +5,7 @@ public enum ParamLocation {
     /** Value của 1 field text thường trong multipart/form-data (không phải file). */
     MULTIPART_FIELD,
     /** Thuộc tính filename="..." của 1 part có file trong multipart/form-data. */
-    MULTIPART_FILENAME
+    MULTIPART_FILENAME,
+    /** Một đoạn bôi đen thủ công trong raw request (kiểu marker §...§ của Intruder). */
+    SELECTION
 }

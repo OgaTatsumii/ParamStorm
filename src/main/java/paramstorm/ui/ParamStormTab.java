@@ -10,6 +10,7 @@ import burp.api.montoya.ui.editor.EditorOptions;
 import burp.api.montoya.ui.editor.HttpRequestEditor;
 import burp.api.montoya.ui.editor.HttpResponseEditor;
 import paramstorm.core.Flag;
+import paramstorm.core.FuzzPoint;
 import paramstorm.core.FuzzResult;
 import paramstorm.core.ParamExtractor;
 import paramstorm.core.PayloadStore;
@@ -76,6 +77,9 @@ public final class ParamStormTab {
     private volatile FuzzEngine runningEngine;
 
     private final Map<String, HttpRequestResponse> loaded = new LinkedHashMap<>();
+    /** requestKey -> điểm bôi đen thủ công; request nào có ở đây thì chỉ fuzz đúng vùng đó. */
+    private final Map<String, FuzzPoint> selectionPoints = new LinkedHashMap<>();
+    private int requestCounter;
 
     public ParamStormTab(MontoyaApi api) {
         this.api = api;
@@ -506,7 +510,7 @@ public final class ParamStormTab {
     public void addRequests(List<HttpRequestResponse> items) {
         SwingUtilities.invokeLater(() -> {
             for (HttpRequestResponse rr : items) {
-                String key = "req" + loaded.size();
+                String key = "req" + (requestCounter++);
                 loaded.put(key, rr);
                 List<String> paramNames = new ParamExtractor()
                         .extract(RequestParts.parse(rr.request().toString()))
@@ -517,6 +521,40 @@ public final class ParamStormTab {
             payloadPanel.refreshTotals();
             requestsPanel.refreshCounts();
         });
+    }
+
+    /**
+     * Nạp 1 request kèm vùng bôi đen [start, end) trong raw request — chỉ fuzz đúng đoạn đó.
+     * Gọi từ menu "Send to ParamStorm (fuzz selection)".
+     */
+    public void addSelectionRequest(SendToContextMenu.Selection sel) {
+        SwingUtilities.invokeLater(() -> {
+            HttpRequestResponse rr = sel.requestResponse();
+            String raw = rr.request().toString();
+            int start = Math.max(0, Math.min(sel.start(), raw.length()));
+            int end = Math.max(start, Math.min(sel.end(), raw.length()));
+            if (end <= start) {
+                return;
+            }
+            String selectedText = raw.substring(start, end);
+            String key = "req" + (requestCounter++);
+            loaded.put(key, rr);
+            selectionPoints.put(key, FuzzPoint.selection(start, end, selectedText));
+
+            // Hiện rõ đây là vùng chọn: tên "[sel]" + preview đoạn đang bôi đen làm "param".
+            String preview = selectedText.length() > 24 ? selectedText.substring(0, 24) + "..." : selectedText;
+            requestsPanel.addEntry(new RequestsPanel.Entry(
+                    key, rr.request().method(), "[sel] " + hostOf(rr), rr.request().path(),
+                    List.of(preview.isBlank() ? "<selection>" : preview)));
+            payloadPanel.refreshTotals();
+            requestsPanel.refreshCounts();
+        });
+    }
+
+    /** Điểm fuzz thủ công của 1 request (vùng bôi đen), hoặc rỗng nếu request đó fuzz param bình thường. */
+    private List<FuzzPoint> manualPointsFor(String key) {
+        FuzzPoint point = selectionPoints.get(key);
+        return point == null ? List.of() : List.of(point);
     }
 
     private static String hostOf(HttpRequestResponse rr) {
@@ -639,7 +677,8 @@ public final class ParamStormTab {
             for (RequestsPanel.Entry entry : selected) {
                 HttpRequestResponse rr = loaded.get(entry.key());
                 Set<String> paramFilter = requestsPanel.selectedParamsFor(entry.key());
-                totalAll += FuzzEngine.variantCount(rr.request().toString(), payloads, paramFilter);
+                totalAll += FuzzEngine.variantCount(rr.request().toString(), payloads, paramFilter,
+                        manualPointsFor(entry.key()));
             }
             int overallTotal = Math.max(totalAll, 1);
             int[] overallDone = {0};
@@ -651,6 +690,7 @@ public final class ParamStormTab {
                 HttpRequestResponse rr = loaded.get(entry.key());
                 Set<String> paramFilter = requestsPanel.selectedParamsFor(entry.key());
                 engine.run(entry.key(), rr.request().toString(), rr.httpService(), payloads, paramFilter,
+                        manualPointsFor(entry.key()),
                         result -> SwingUtilities.invokeLater(() -> {
                             tableModel.add(result);
                             refreshStats();

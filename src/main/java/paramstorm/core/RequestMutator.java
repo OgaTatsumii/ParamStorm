@@ -15,8 +15,28 @@ public final class RequestMutator {
             case MULTIPART_FIELD -> mutateMultipart(req, point, type, payload, false);
             case MULTIPART_FILENAME -> mutateMultipart(req, point, type, payload, true);
             case JSON_BODY -> mutateJsonBody(req, point, type, payload);
+            case SELECTION -> mutateSelection(req, point, type, payload);
             default -> throw new IllegalArgumentException("Chưa hỗ trợ vị trí: " + point.location());
         };
+    }
+
+    /**
+     * Thay/append/xóa đúng đoạn bôi đen [start, end) trong raw request (kiểu marker Intruder).
+     * Không URL-encode — fuzz raw bytes như người dùng đã chọn. Sau khi cắt-ghép thì chuẩn hoá lại
+     * Content-Length theo body mới (nếu request có header đó), phòng khi vùng chọn nằm trong body.
+     */
+    private String mutateSelection(RequestParts req, FuzzPoint point, MutationType type, String payload) {
+        String raw = req.toRaw();
+        int start = Math.max(0, Math.min(point.start(), raw.length()));
+        int end = Math.max(start, Math.min(point.end(), raw.length()));
+        String mid = switch (type) {
+            case REPLACE -> payload;
+            case APPEND -> point.originalValue() + payload;
+            case REMOVE -> "";
+        };
+        String spliced = raw.substring(0, start) + mid + raw.substring(end);
+        RequestParts reparsed = RequestParts.parse(spliced);
+        return reparsed.withBody(reparsed.body()).toRaw();
     }
 
     private String mutateJsonBody(RequestParts req, FuzzPoint point, MutationType type, String payload) {
