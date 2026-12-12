@@ -2,6 +2,7 @@ package paramstorm.ui;
 
 import burp.api.montoya.MontoyaApi;
 import burp.api.montoya.core.ByteArray;
+import burp.api.montoya.core.Range;
 import burp.api.montoya.http.HttpService;
 import burp.api.montoya.http.message.HttpRequestResponse;
 import burp.api.montoya.http.message.requests.HttpRequest;
@@ -12,6 +13,7 @@ import burp.api.montoya.ui.editor.HttpResponseEditor;
 import paramstorm.core.Flag;
 import paramstorm.core.FuzzPoint;
 import paramstorm.core.FuzzResult;
+import paramstorm.core.MarkerParser;
 import paramstorm.core.ParamExtractor;
 import paramstorm.core.PayloadStore;
 import paramstorm.core.RequestParts;
@@ -56,6 +58,8 @@ public final class ParamStormTab {
     private final AccentButton clearButton = new AccentButton("Clear", false);
     private final JCheckBox onlyFlagged = new JCheckBox("Only HIT / OUTLIER");
     private final JProgressBar progress = new JProgressBar(0, 100);
+    private final JSpinner threadSpinner = new JSpinner(new SpinnerNumberModel(15, 1, 64, 1));
+    private final JSpinner delaySpinner = new JSpinner(new SpinnerNumberModel(0, 0, 10000, 50));
     private final StatsBar statsBar = new StatsBar();
     private final JLabel countLabel = new JLabel();
     private final JButton requestChip = new JButton();
@@ -73,6 +77,9 @@ public final class ParamStormTab {
     private final HttpResponseEditor responseEditor;
     private final AccentButton sendButton = new AccentButton("Send", true);
     private final AccentButton organizerButton = new AccentButton("Send to Organizer", false);
+    private final AccentButton addMarkerButton = new AccentButton("Add §", false);
+    private final AccentButton clearMarkerButton = new AccentButton("Clear §", false);
+    private final AccentButton fuzzMarkerButton = new AccentButton("Fuzz § positions", true);
     private HttpService currentService;
     private volatile FuzzEngine runningEngine;
 
@@ -96,10 +103,20 @@ public final class ParamStormTab {
         sendButton.addActionListener(e -> sendManually());
         organizerButton.setEnabled(false);
         organizerButton.addActionListener(e -> sendToOrganizer());
+        addMarkerButton.setToolTipText("Bôi đen một đoạn trong request rồi bấm để đánh dấu §...§");
+        addMarkerButton.addActionListener(e -> addMarker());
+        clearMarkerButton.addActionListener(e -> clearMarkers());
+        fuzzMarkerButton.setToolTipText("Fuzz đúng các vị trí §...§ đã đánh dấu (kiểu sniper)");
+        fuzzMarkerButton.addActionListener(e -> fuzzMarkers());
+
         JPanel editorsToolbar = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
         editorsToolbar.setBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, Palette.BORDER));
         editorsToolbar.add(sendButton);
         editorsToolbar.add(organizerButton);
+        editorsToolbar.add(new JLabel("  |  "));
+        editorsToolbar.add(addMarkerButton);
+        editorsToolbar.add(clearMarkerButton);
+        editorsToolbar.add(fuzzMarkerButton);
 
         JSplitPane editorsSplit = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT,
                 requestEditor.uiComponent(), responseEditor.uiComponent());
@@ -181,6 +198,18 @@ public final class ParamStormTab {
         bar.add(clearButton);
         bar.add(Box.createHorizontalStrut(8));
         bar.add(onlyFlagged);
+        bar.add(Box.createHorizontalStrut(12));
+        bar.add(new JLabel("Threads:"));
+        bar.add(Box.createHorizontalStrut(4));
+        threadSpinner.setMaximumSize(new Dimension(60, 24));
+        threadSpinner.setToolTipText("Số request bắn song song trong một request gốc");
+        bar.add(threadSpinner);
+        bar.add(Box.createHorizontalStrut(8));
+        bar.add(new JLabel("Delay(ms):"));
+        bar.add(Box.createHorizontalStrut(4));
+        delaySpinner.setMaximumSize(new Dimension(70, 24));
+        delaySpinner.setToolTipText("Nghỉ giữa các request để không dập server (0 = bắn hết sức)");
+        bar.add(delaySpinner);
         bar.add(Box.createHorizontalGlue());
         bar.add(progress);
         bar.add(Box.createHorizontalStrut(10));
@@ -551,10 +580,119 @@ public final class ParamStormTab {
         });
     }
 
+    /** Tạo engine theo số thread + delay user đang đặt trên toolbar. */
+    private FuzzEngine newEngine() {
+        int threads = (int) threadSpinner.getValue();
+        long delay = ((Number) delaySpinner.getValue()).longValue();
+        return new FuzzEngine(api, threads, delay);
+    }
+
     /** Điểm fuzz thủ công của 1 request (vùng bôi đen), hoặc rỗng nếu request đó fuzz param bình thường. */
     private List<FuzzPoint> manualPointsFor(String key) {
         FuzzPoint point = selectionPoints.get(key);
         return point == null ? List.of() : List.of(point);
+    }
+
+    // -------------------------------------------------- Intruder-style §markers§
+
+    private void setEditorText(String text) {
+        requestEditor.setRequest(currentService != null
+                ? HttpRequest.httpRequest(currentService, ByteArray.byteArray(text))
+                : HttpRequest.httpRequest(text));
+    }
+
+    /** Bọc đoạn đang bôi đen trong editor bằng cặp §...§. Bấm nhiều lần để đánh nhiều vị trí. */
+    private void addMarker() {
+        Range sel = requestEditor.selection().map(s -> s.offsets()).orElse(null);
+        if (sel == null || sel.endIndexExclusive() <= sel.startIndexInclusive()) {
+            JOptionPane.showMessageDialog(root, "Bôi đen một đoạn trong request trước đã.",
+                    "ParamStorm", JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        String text = requestEditor.getRequest().toString();
+        setEditorText(MarkerParser.wrap(text, sel.startIndexInclusive(), sel.endIndexExclusive()));
+    }
+
+    private void clearMarkers() {
+        setEditorText(MarkerParser.stripMarkers(requestEditor.getRequest().toString()));
+    }
+
+    /** Fuzz đúng các vị trí §...§ trong editor (sniper: mỗi lần chỉ thay 1 vị trí). */
+    private void fuzzMarkers() {
+        if (currentService == null) {
+            JOptionPane.showMessageDialog(root,
+                    "Chọn một request trước: bấm một dòng kết quả, hoặc gửi request sang ParamStorm rồi mở nó.",
+                    "ParamStorm", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        MarkerParser.Marked marked = MarkerParser.parse(requestEditor.getRequest().toString());
+        if (marked.ranges().isEmpty()) {
+            JOptionPane.showMessageDialog(root,
+                    "Chưa có vị trí §...§. Bôi đen đoạn cần fuzz rồi bấm Add §.",
+                    "ParamStorm", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        List<String> payloads = payloadPanel.activePayloads();
+        if (payloads.isEmpty()) {
+            JOptionPane.showMessageDialog(root, "Chưa chọn payload nào ở tab Payloads.",
+                    "ParamStorm", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+
+        List<FuzzPoint> points = new ArrayList<>();
+        for (int[] r : marked.ranges()) {
+            points.add(FuzzPoint.selection(r[0], r[1], marked.clean().substring(r[0], r[1])));
+        }
+        String cleanRaw = marked.clean();
+        HttpService service = currentService;
+        String key = "mark" + (requestCounter++);
+        HttpRequestResponse base = HttpRequestResponse.httpRequestResponse(
+                HttpRequest.httpRequest(service, ByteArray.byteArray(cleanRaw)), null);
+        loaded.put(key, base);
+        requestsPanel.addEntry(new RequestsPanel.Entry(key, base.request().method(),
+                "[" + marked.ranges().size() + " pos] " + service.host(), base.request().path(),
+                List.of("§positions§")));
+        requestsPanel.refreshCounts();
+
+        runManual(key, cleanRaw, service, payloads, points);
+    }
+
+    /** Chạy engine cho đúng 1 request với các điểm thủ công (dùng cho Fuzz § positions). */
+    private void runManual(String key, String raw, HttpService service,
+                           List<String> payloads, List<FuzzPoint> points) {
+        FuzzEngine engine = newEngine();
+        runningEngine = engine;
+        startButton.setEnabled(false);
+        fuzzMarkerButton.setEnabled(false);
+        cancelButton.setEnabled(true);
+        progress.setValue(0);
+
+        new Thread(() -> {
+            int total = Math.max(FuzzEngine.variantCount(raw, payloads, Set.of(), points), 1);
+            int[] done = {0};
+            engine.run(key, raw, service, payloads, Set.of(), points,
+                    result -> SwingUtilities.invokeLater(() -> {
+                        tableModel.add(result);
+                        refreshStats();
+                    }),
+                    (d, t) -> {
+                        int pct = (int) (100.0 * (++done[0]) / total);
+                        SwingUtilities.invokeLater(() -> progress.setValue(Math.min(pct, 100)));
+                    });
+            SwingUtilities.invokeLater(() -> {
+                tableModel.refreshFlags();
+                refreshStats();
+                requestsPanel.refreshCounts();
+            });
+            boolean cancelled = engine.isCancelled();
+            runningEngine = null;
+            SwingUtilities.invokeLater(() -> {
+                progress.setValue(cancelled ? progress.getValue() : 100);
+                startButton.setEnabled(true);
+                fuzzMarkerButton.setEnabled(true);
+                cancelButton.setEnabled(false);
+            });
+        }, "paramstorm-markers").start();
     }
 
     private static String hostOf(HttpRequestResponse rr) {
@@ -671,7 +809,7 @@ public final class ParamStormTab {
         progress.setValue(0);
 
         new Thread(() -> {
-            FuzzEngine engine = new FuzzEngine(api, 15, 0);
+            FuzzEngine engine = newEngine();
             runningEngine = engine;
             int totalAll = 0;
             for (RequestsPanel.Entry entry : selected) {
