@@ -127,31 +127,6 @@ final class PayloadPanel extends JPanel {
         }
     }
 
-    /** Ask for the PIN length and generate the full numeric set. Returns false if cancelled. */
-    private boolean promptOtpDigits() {
-        JSpinner digits = new JSpinner(new SpinnerNumberModel(4, 1, PayloadStore.OTP_MAX_DIGITS, 1));
-        JPanel panel = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
-        panel.add(new JLabel("Number of digits:"));
-        panel.add(digits);
-        int res = JOptionPane.showConfirmDialog(this, panel, "OTP / PIN brute-force",
-                JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);
-        if (res != JOptionPane.OK_OPTION) {
-            return false;
-        }
-        int d = (int) digits.getValue();
-        long count = (long) Math.pow(10, d);
-        if (count > 100_000) {
-            int ok = JOptionPane.showConfirmDialog(this,
-                    "This generates " + count + " payloads and may be slow/heavy. Continue?",
-                    "OTP / PIN brute-force", JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE);
-            if (ok != JOptionPane.OK_OPTION) {
-                return false;
-            }
-        }
-        store.generateNumericPins(d);
-        return true;
-    }
-
     private JPanel buildSetCard(String name) {
         List<String> payloads = store.payloadsOf(name);
 
@@ -165,14 +140,7 @@ final class PayloadPanel extends JPanel {
         include.setSelected(store.isGroupEnabled(name));
         include.setOpaque(false);
         include.addActionListener(e -> {
-            if (PayloadStore.OTP_GROUP.equals(name) && include.isSelected()) {
-                if (!promptOtpDigits()) {
-                    include.setSelected(false);   // user cancelled -> keep it off
-                    return;
-                }
-            }
             store.setGroupEnabled(name, include.isSelected());
-            rebuildSets();   // refresh count badge (OTP size changed)
             updateTotals();
         });
 
