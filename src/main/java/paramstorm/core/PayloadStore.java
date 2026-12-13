@@ -164,10 +164,36 @@ public final class PayloadStore {
                 "\u201c", "\u201d", "\u00a0", "\u00c5", "\ud83d\ude00", "\u4e2d\u6587",
                 "%c0%ae", "%c0%af", "%e0%80%af", "%f0%80%80%af", "%ef%bc%9c"));
 
+        // Generated on demand (user picks the digit count); empty until then.
+        s.addGroup(OTP_GROUP, List.of());
+
         s.groups.keySet().forEach(name -> s.enabled.put(name, false));
         s.enabled.put("Special chars", true);
         s.enabled.put("SQL Injection", true);
         return s;
+    }
+
+    /** Name of the special group whose payloads are generated from a digit count. */
+    public static final String OTP_GROUP = "OTP / PIN brute-force";
+
+    /** Max digits we materialize in memory (10^7 entries); above this would be too large. */
+    public static final int OTP_MAX_DIGITS = 7;
+
+    /**
+     * Fill the OTP/PIN group with every zero-padded number of {@code digits} digits
+     * (e.g. digits=4 -> "0000".."9999"). Replaces any previous OTP payloads.
+     */
+    public void generateNumericPins(int digits) {
+        if (digits < 1 || digits > OTP_MAX_DIGITS) {
+            throw new IllegalArgumentException("digits must be 1.." + OTP_MAX_DIGITS);
+        }
+        long count = (long) Math.pow(10, digits);
+        LinkedHashSet<String> set = new LinkedHashSet<>();
+        String fmt = "%0" + digits + "d";
+        for (long i = 0; i < count; i++) {
+            set.add(String.format(fmt, i));
+        }
+        groups.put(OTP_GROUP, set);
     }
 
     public void addGroup(String name, List<String> payloads) {

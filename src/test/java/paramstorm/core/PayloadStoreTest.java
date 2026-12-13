@@ -67,6 +67,25 @@ class PayloadStoreTest {
     }
 
     @Test
+    void generatesZeroPaddedPins() {
+        PayloadStore store = PayloadStore.withDefaults();
+        store.generateNumericPins(2);
+        List<String> pins = store.payloadsOf(PayloadStore.OTP_GROUP);
+        assertEquals(100, pins.size());
+        assertEquals("00", pins.get(0));
+        assertTrue(pins.contains("07"));
+        assertEquals("99", pins.get(99));
+    }
+
+    @Test
+    void rejectsTooManyDigits() {
+        PayloadStore store = PayloadStore.withDefaults();
+        assertThrows(IllegalArgumentException.class, () -> store.generateNumericPins(0));
+        assertThrows(IllegalArgumentException.class,
+                () -> store.generateNumericPins(PayloadStore.OTP_MAX_DIGITS + 1));
+    }
+
+    @Test
     void enablingGroupAddsItsPayloads() {
         PayloadStore store = PayloadStore.withDefaults();
         assertFalse(store.activePayloads().contains("{{7*7}}"));
