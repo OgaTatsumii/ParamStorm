@@ -59,8 +59,9 @@ public final class ParamStormTab {
     private final AccentButton onlyFlagged = new AccentButton("Only HIT / OUTLIER", false);
     private final JProgressBar progress = new JProgressBar(0, 100);
     private final JSpinner threadSpinner = new JSpinner(new SpinnerNumberModel(15, 1, 64, 1));
-    private final JComboBox<String> rateCombo =
-            new JComboBox<>(new String[]{"Unlimited", "10", "15", "20", "30", "50"});
+    private final JSpinner rateSpinner = new JSpinner(new SpinnerNumberModel(20, 1, 1000, 1));
+    private final JCheckBox unlimitedToggle = new JCheckBox("Unlimited (no rate limit)", true);
+    private final JSpinner latencySpinner = new JSpinner(new SpinnerNumberModel(300, 1, 60000, 50));
     private final AccentButton settingsButton = new AccentButton("Settings", false);
     private final JLabel rateLabel = new JLabel();
     private volatile long fuzzStartMs;
@@ -107,10 +108,10 @@ public final class ParamStormTab {
         sendButton.addActionListener(e -> sendManually());
         organizerButton.setEnabled(false);
         organizerButton.addActionListener(e -> sendToOrganizer());
-        addMarkerButton.setToolTipText("Bôi đen một đoạn trong request rồi bấm để đánh dấu §...§");
+        addMarkerButton.setToolTipText("Select a span in the request, then click to mark it as §...§");
         addMarkerButton.addActionListener(e -> addMarker());
         clearMarkerButton.addActionListener(e -> clearMarkers());
-        fuzzMarkerButton.setToolTipText("Fuzz đúng các vị trí §...§ đã đánh dấu (kiểu sniper)");
+        fuzzMarkerButton.setToolTipText("Fuzz the marked §...§ positions (sniper mode)");
         fuzzMarkerButton.addActionListener(e -> fuzzMarkers());
 
         JPanel editorsToolbar = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
@@ -204,11 +205,11 @@ public final class ParamStormTab {
         bar.add(Box.createHorizontalStrut(8));
         bar.add(onlyFlagged);
         bar.add(Box.createHorizontalStrut(12));
-        settingsButton.setToolTipText("Cấu hình Threads & Rate limit");
+        settingsButton.setToolTipText("Configure threads & rate limit");
         settingsButton.addActionListener(e -> openSettings());
         bar.add(settingsButton);
         bar.add(Box.createHorizontalGlue());
-        rateLabel.setToolTipText("Tốc độ thực đo được khi đang chạy");
+        rateLabel.setToolTipText("Measured throughput while running");
         bar.add(rateLabel);
         bar.add(Box.createHorizontalStrut(10));
         bar.add(progress);
@@ -582,59 +583,107 @@ public final class ParamStormTab {
 
     /** Hộp thoại Settings: cấu hình Threads (concurrency) và Rate limit (req/s). */
     private void openSettings() {
-        rateCombo.setEditable(true);   // cho gõ số tuỳ ý ngoài preset
         threadSpinner.setPreferredSize(new Dimension(80, 26));
-        rateCombo.setPreferredSize(new Dimension(130, 26));
+        rateSpinner.setPreferredSize(new Dimension(80, 26));
+        latencySpinner.setPreferredSize(new Dimension(80, 26));
 
         JPanel form = new JPanel(new GridBagLayout());
         GridBagConstraints g = new GridBagConstraints();
-        g.insets = new Insets(8, 8, 8, 8);
+        g.insets = new Insets(6, 8, 6, 8);
         g.anchor = GridBagConstraints.WEST;
 
+        JLabel estimate = new JLabel();
+        estimate.setFont(estimate.getFont().deriveFont(Font.BOLD));
+
+        // Row 0: concurrent requests (manual)
         g.gridx = 0; g.gridy = 0;
-        form.add(new JLabel("Threads (số request song song):"), g);
+        form.add(new JLabel("Maximum concurrent requests:"), g);
         g.gridx = 1;
         form.add(threadSpinner, g);
 
-        g.gridx = 0; g.gridy = 1;
-        form.add(new JLabel("Rate limit (req/s):"), g);
-        g.gridx = 1;
-        JPanel rateRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
-        rateRow.add(rateCombo);
-        rateRow.add(new JLabel("req/s"));
-        form.add(rateRow, g);
+        // Row 1: unlimited toggle
+        g.gridx = 0; g.gridy = 1; g.gridwidth = 2;
+        form.add(unlimitedToggle, g);
+        g.gridwidth = 1;
 
-        g.gridx = 0; g.gridy = 2; g.gridwidth = 2;
-        JLabel hint = new JLabel("Unlimited = bắn hết sức theo threads. Preset nhanh: 10/15/20/30/50.");
+        // Row 2: rate (manual) + quick presets
+        g.gridx = 0; g.gridy = 2;
+        form.add(new JLabel("Rate limit (requests / second):"), g);
+        g.gridx = 1;
+        form.add(rateSpinner, g);
+
+        g.gridx = 1; g.gridy = 3;
+        JPanel presets = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+        for (int preset : new int[]{10, 15, 20, 30, 50}) {
+            JButton b = new JButton(String.valueOf(preset));
+            b.setMargin(new Insets(2, 8, 2, 8));
+            b.addActionListener(e -> {
+                unlimitedToggle.setSelected(false);
+                rateSpinner.setValue(preset);
+            });
+            presets.add(b);
+        }
+        form.add(presets, g);
+
+        // Row 4: assumed response time (only used for the estimate)
+        g.gridx = 0; g.gridy = 4;
+        form.add(new JLabel("Assumed response time (ms):"), g);
+        g.gridx = 1;
+        form.add(latencySpinner, g);
+
+        // Row 5: estimated throughput
+        g.gridx = 0; g.gridy = 5; g.gridwidth = 2;
+        form.add(estimate, g);
+
+        JLabel hint = new JLabel("Actual speed is capped by both concurrency and the rate limit.");
         hint.setForeground(Palette.MUTE);
         hint.setFont(hint.getFont().deriveFont(Font.ITALIC, 11f));
+        g.gridy = 6;
         form.add(hint, g);
 
-        // Áp theme của Burp cho dialog để khỏi lạc tông (JOptionPane mặc định là Metal L&F).
+        // live estimate wiring
+        Runnable recompute = () -> {
+            rateSpinner.setEnabled(!unlimitedToggle.isSelected());
+            estimate.setText("Estimated throughput: ~" + estimatedThroughput() + " req/s");
+        };
+        javax.swing.event.ChangeListener cl = e -> recompute.run();
+        threadSpinner.addChangeListener(cl);
+        rateSpinner.addChangeListener(cl);
+        latencySpinner.addChangeListener(cl);
+        unlimitedToggle.addActionListener(e -> recompute.run());
+        recompute.run();
+
         api.userInterface().applyThemeToComponent(form);
-        JOptionPane.showMessageDialog(root, form, "ParamStorm Settings", JOptionPane.PLAIN_MESSAGE);
+        JOptionPane.showMessageDialog(root, form, "ParamStorm - Scan Settings", JOptionPane.PLAIN_MESSAGE);
+
+        // gỡ listener để lần mở sau không bị chồng
+        threadSpinner.removeChangeListener(cl);
+        rateSpinner.removeChangeListener(cl);
+        latencySpinner.removeChangeListener(cl);
     }
 
-    /** Tạo engine theo số thread + trần req/s user đang đặt trong Settings. */
+    /** Create the engine using the threads + rate the user set in Settings. */
     private FuzzEngine newEngine() {
         return new FuzzEngine(api, (int) threadSpinner.getValue(), selectedRate());
     }
 
-    /** Đọc trần req/s từ combo; "Unlimited"/rỗng/không hợp lệ = 0 (không giới hạn). */
+    /** Rate cap in req/s; 0 (unlimited) when the Unlimited box is ticked. */
     private double selectedRate() {
-        Object value = rateCombo.getSelectedItem();
-        if (value == null) {
-            return 0;
-        }
-        String text = value.toString().trim();
-        if (text.isEmpty() || text.equalsIgnoreCase("Unlimited")) {
-            return 0;
-        }
-        try {
-            return Math.max(0, Double.parseDouble(text));
-        } catch (NumberFormatException e) {
-            return 0;
-        }
+        return unlimitedToggle.isSelected() ? 0 : ((Number) rateSpinner.getValue()).doubleValue();
+    }
+
+    /**
+     * Estimated requests/second from the current settings. Throughput is limited by both
+     * concurrency ÷ response-time and the rate cap, so we take the smaller of the two.
+     */
+    private long estimatedThroughput() {
+        int threads = (int) threadSpinner.getValue();
+        double latencyMs = ((Number) latencySpinner.getValue()).doubleValue();
+        double byConcurrency = latencyMs > 0 ? threads * 1000.0 / latencyMs : threads;
+        double effective = unlimitedToggle.isSelected()
+                ? byConcurrency
+                : Math.min(selectedRate(), byConcurrency);
+        return Math.round(effective);
     }
 
     /** Cập nhật nhãn tốc độ thực đo được (req/s) từ lúc bắt đầu phiên. */
@@ -662,7 +711,7 @@ public final class ParamStormTab {
     private void addMarker() {
         Range sel = requestEditor.selection().map(s -> s.offsets()).orElse(null);
         if (sel == null || sel.endIndexExclusive() <= sel.startIndexInclusive()) {
-            JOptionPane.showMessageDialog(root, "Bôi đen một đoạn trong request trước đã.",
+            JOptionPane.showMessageDialog(root, "Select a span in the request first.",
                     "ParamStorm", JOptionPane.INFORMATION_MESSAGE);
             return;
         }
@@ -678,20 +727,20 @@ public final class ParamStormTab {
     private void fuzzMarkers() {
         if (currentService == null) {
             JOptionPane.showMessageDialog(root,
-                    "Chọn một request trước: bấm một dòng kết quả, hoặc gửi request sang ParamStorm rồi mở nó.",
+                    "Select a request first (click a result row, or send a request to ParamStorm and open it).",
                     "ParamStorm", JOptionPane.WARNING_MESSAGE);
             return;
         }
         MarkerParser.Marked marked = MarkerParser.parse(requestEditor.getRequest().toString());
         if (marked.ranges().isEmpty()) {
             JOptionPane.showMessageDialog(root,
-                    "Chưa có vị trí §...§. Bôi đen đoạn cần fuzz rồi bấm Add §.",
+                    "No §...§ positions yet. Select a span and click Add §.",
                     "ParamStorm", JOptionPane.WARNING_MESSAGE);
             return;
         }
         List<String> payloads = payloadPanel.activePayloads();
         if (payloads.isEmpty()) {
-            JOptionPane.showMessageDialog(root, "Chưa chọn payload nào ở tab Payloads.",
+            JOptionPane.showMessageDialog(root, "No payloads selected in the Payloads tab.",
                     "ParamStorm", JOptionPane.WARNING_MESSAGE);
             return;
         }
