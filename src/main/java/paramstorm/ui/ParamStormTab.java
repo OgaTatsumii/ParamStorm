@@ -61,6 +61,7 @@ public final class ParamStormTab {
     private final JSpinner threadSpinner = new JSpinner(new SpinnerNumberModel(15, 1, 64, 1));
     private final JComboBox<String> rateCombo =
             new JComboBox<>(new String[]{"Unlimited", "10", "15", "20", "30", "50"});
+    private final AccentButton settingsButton = new AccentButton("Settings", false);
     private final JLabel rateLabel = new JLabel();
     private volatile long fuzzStartMs;
     private final StatsBar statsBar = new StatsBar();
@@ -202,21 +203,9 @@ public final class ParamStormTab {
         bar.add(Box.createHorizontalStrut(8));
         bar.add(onlyFlagged);
         bar.add(Box.createHorizontalStrut(12));
-        bar.add(new JLabel("Threads:"));
-        bar.add(Box.createHorizontalStrut(4));
-        threadSpinner.setMaximumSize(new Dimension(60, 24));
-        threadSpinner.setToolTipText("Số request bắn song song (số luồng đang bay cùng lúc)");
-        bar.add(threadSpinner);
-        bar.add(Box.createHorizontalStrut(8));
-        bar.add(new JLabel("Rate:"));
-        bar.add(Box.createHorizontalStrut(4));
-        rateCombo.setEditable(true);   // cho gõ số tuỳ ý ngoài preset
-        rateCombo.setMaximumSize(new Dimension(110, 24));
-        rateCombo.setToolTipText("Trần tốc độ req/s cho cả phiên. Preset nhanh: 10/15/20/30/50. "
-                + "Unlimited = bắn hết sức theo số threads.");
-        bar.add(rateCombo);
-        bar.add(Box.createHorizontalStrut(4));
-        bar.add(new JLabel("req/s"));
+        settingsButton.setToolTipText("Cấu hình Threads & Rate limit");
+        settingsButton.addActionListener(e -> openSettings());
+        bar.add(settingsButton);
         bar.add(Box.createHorizontalGlue());
         rateLabel.setToolTipText("Tốc độ thực đo được khi đang chạy");
         bar.add(rateLabel);
@@ -590,7 +579,40 @@ public final class ParamStormTab {
         });
     }
 
-    /** Tạo engine theo số thread + trần req/s user đang đặt trên toolbar. */
+    /** Hộp thoại Settings: cấu hình Threads (concurrency) và Rate limit (req/s). */
+    private void openSettings() {
+        rateCombo.setEditable(true);   // cho gõ số tuỳ ý ngoài preset
+        threadSpinner.setPreferredSize(new Dimension(80, 26));
+        rateCombo.setPreferredSize(new Dimension(130, 26));
+
+        JPanel form = new JPanel(new GridBagLayout());
+        GridBagConstraints g = new GridBagConstraints();
+        g.insets = new Insets(8, 8, 8, 8);
+        g.anchor = GridBagConstraints.WEST;
+
+        g.gridx = 0; g.gridy = 0;
+        form.add(new JLabel("Threads (số request song song):"), g);
+        g.gridx = 1;
+        form.add(threadSpinner, g);
+
+        g.gridx = 0; g.gridy = 1;
+        form.add(new JLabel("Rate limit (req/s):"), g);
+        g.gridx = 1;
+        JPanel rateRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+        rateRow.add(rateCombo);
+        rateRow.add(new JLabel("req/s"));
+        form.add(rateRow, g);
+
+        g.gridx = 0; g.gridy = 2; g.gridwidth = 2;
+        JLabel hint = new JLabel("<html><i>Unlimited = bắn hết sức theo threads. "
+                + "Preset nhanh: 10/15/20/30/50.</i></html>");
+        hint.setForeground(Palette.MUTE);
+        form.add(hint, g);
+
+        JOptionPane.showMessageDialog(root, form, "ParamStorm Settings", JOptionPane.PLAIN_MESSAGE);
+    }
+
+    /** Tạo engine theo số thread + trần req/s user đang đặt trong Settings. */
     private FuzzEngine newEngine() {
         return new FuzzEngine(api, (int) threadSpinner.getValue(), selectedRate());
     }
