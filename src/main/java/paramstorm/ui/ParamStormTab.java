@@ -59,7 +59,10 @@ public final class ParamStormTab {
     private final JCheckBox onlyFlagged = new JCheckBox("Only HIT / OUTLIER");
     private final JProgressBar progress = new JProgressBar(0, 100);
     private final JSpinner threadSpinner = new JSpinner(new SpinnerNumberModel(15, 1, 64, 1));
-    private final JSpinner delaySpinner = new JSpinner(new SpinnerNumberModel(0, 0, 10000, 50));
+    private final JComboBox<String> rateCombo =
+            new JComboBox<>(new String[]{"Unlimited", "10", "15", "20", "30", "50"});
+    private final JLabel rateLabel = new JLabel();
+    private volatile long fuzzStartMs;
     private final StatsBar statsBar = new StatsBar();
     private final JLabel countLabel = new JLabel();
     private final JButton requestChip = new JButton();
@@ -202,15 +205,22 @@ public final class ParamStormTab {
         bar.add(new JLabel("Threads:"));
         bar.add(Box.createHorizontalStrut(4));
         threadSpinner.setMaximumSize(new Dimension(60, 24));
-        threadSpinner.setToolTipText("Số request bắn song song trong một request gốc");
+        threadSpinner.setToolTipText("Số request bắn song song (số luồng đang bay cùng lúc)");
         bar.add(threadSpinner);
         bar.add(Box.createHorizontalStrut(8));
-        bar.add(new JLabel("Delay(ms):"));
+        bar.add(new JLabel("Rate:"));
         bar.add(Box.createHorizontalStrut(4));
-        delaySpinner.setMaximumSize(new Dimension(70, 24));
-        delaySpinner.setToolTipText("Nghỉ giữa các request để không dập server (0 = bắn hết sức)");
-        bar.add(delaySpinner);
+        rateCombo.setEditable(true);   // cho gõ số tuỳ ý ngoài preset
+        rateCombo.setMaximumSize(new Dimension(110, 24));
+        rateCombo.setToolTipText("Trần tốc độ req/s cho cả phiên. Preset nhanh: 10/15/20/30/50. "
+                + "Unlimited = bắn hết sức theo số threads.");
+        bar.add(rateCombo);
+        bar.add(Box.createHorizontalStrut(4));
+        bar.add(new JLabel("req/s"));
         bar.add(Box.createHorizontalGlue());
+        rateLabel.setToolTipText("Tốc độ thực đo được khi đang chạy");
+        bar.add(rateLabel);
+        bar.add(Box.createHorizontalStrut(10));
         bar.add(progress);
         bar.add(Box.createHorizontalStrut(10));
         bar.add(statsBar);
@@ -580,11 +590,33 @@ public final class ParamStormTab {
         });
     }
 
-    /** Tạo engine theo số thread + delay user đang đặt trên toolbar. */
+    /** Tạo engine theo số thread + trần req/s user đang đặt trên toolbar. */
     private FuzzEngine newEngine() {
-        int threads = (int) threadSpinner.getValue();
-        long delay = ((Number) delaySpinner.getValue()).longValue();
-        return new FuzzEngine(api, threads, delay);
+        return new FuzzEngine(api, (int) threadSpinner.getValue(), selectedRate());
+    }
+
+    /** Đọc trần req/s từ combo; "Unlimited"/rỗng/không hợp lệ = 0 (không giới hạn). */
+    private double selectedRate() {
+        Object value = rateCombo.getSelectedItem();
+        if (value == null) {
+            return 0;
+        }
+        String text = value.toString().trim();
+        if (text.isEmpty() || text.equalsIgnoreCase("Unlimited")) {
+            return 0;
+        }
+        try {
+            return Math.max(0, Double.parseDouble(text));
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    /** Cập nhật nhãn tốc độ thực đo được (req/s) từ lúc bắt đầu phiên. */
+    private void showLiveRate(int done) {
+        long elapsed = System.currentTimeMillis() - fuzzStartMs;
+        double rps = elapsed > 0 ? done * 1000.0 / elapsed : 0;
+        SwingUtilities.invokeLater(() -> rateLabel.setText(String.format("%.1f req/s", rps)));
     }
 
     /** Điểm fuzz thủ công của 1 request (vùng bôi đen), hoặc rỗng nếu request đó fuzz param bình thường. */
@@ -666,6 +698,7 @@ public final class ParamStormTab {
         fuzzMarkerButton.setEnabled(false);
         cancelButton.setEnabled(true);
         progress.setValue(0);
+        fuzzStartMs = System.currentTimeMillis();
 
         new Thread(() -> {
             int total = Math.max(FuzzEngine.variantCount(raw, payloads, Set.of(), points), 1);
@@ -678,6 +711,7 @@ public final class ParamStormTab {
                     (d, t) -> {
                         int pct = (int) (100.0 * (++done[0]) / total);
                         SwingUtilities.invokeLater(() -> progress.setValue(Math.min(pct, 100)));
+                        showLiveRate(done[0]);
                     });
             SwingUtilities.invokeLater(() -> {
                 tableModel.refreshFlags();
@@ -807,6 +841,7 @@ public final class ParamStormTab {
         startButton.setText("Fuzzing...");
         cancelButton.setEnabled(true);
         progress.setValue(0);
+        fuzzStartMs = System.currentTimeMillis();
 
         new Thread(() -> {
             FuzzEngine engine = newEngine();
@@ -836,6 +871,7 @@ public final class ParamStormTab {
                         (done, total) -> {
                             int pct = (int) (100.0 * (++overallDone[0]) / overallTotal);
                             SwingUtilities.invokeLater(() -> progress.setValue(Math.min(pct, 100)));
+                            showLiveRate(overallDone[0]);
                         });
                 // outlier chỉ chấm xong sau cả nhóm -> vẽ lại cờ
                 SwingUtilities.invokeLater(() -> {

@@ -18,14 +18,18 @@ public final class FuzzEngine {
 
     private final MontoyaApi api;
     private final int threads;
-    private final long delayMs;
+    private final RatePacer pacer;
     private volatile boolean cancelled;
     private volatile ExecutorService pool;
 
-    public FuzzEngine(MontoyaApi api, int threads, long delayMs) {
+    /**
+     * @param threads         số luồng gửi đồng thời (giới hạn số request đang bay)
+     * @param ratePerSecond   trần tốc độ req/s cho cả phiên; &lt;= 0 = không giới hạn
+     */
+    public FuzzEngine(MontoyaApi api, int threads, double ratePerSecond) {
         this.api = api;
         this.threads = threads;
-        this.delayMs = delayMs;
+        this.pacer = new RatePacer(ratePerSecond);
     }
 
     /** Yêu cầu dừng ngay: bỏ các request chưa bắn, cố interrupt request đang bắn dở. */
@@ -71,8 +75,9 @@ public final class FuzzEngine {
                 break;
             }
             futures.add(pool.submit(() -> {
-                if (delayMs > 0) {
-                    Thread.sleep(delayMs);
+                long wait = pacer.waitMillis(System.currentTimeMillis());
+                if (wait > 0) {
+                    Thread.sleep(wait);
                 }
                 return send(requestKey, v.rawRequest(), service, v.point(), v.mutation(), v.payload(), label);
             }));
