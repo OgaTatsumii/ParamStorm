@@ -130,7 +130,8 @@ Màu: đỏ = hit, xanh = outlier.
 | **JDK 17+** | Montoya API yêu cầu Java 17 |
 | **IntelliJ IDEA** | Community đủ để đọc/sửa code |
 | **Gradle** | Build ra `.jar`, quản dependency `net.portswigger.burp.extensions:montoya-api` |
-| **Docker Desktop** | Chạy OWASP crAPI local để test |
+| **Docker Desktop** | Chạy 
+ local để test |
 | **Git + GitHub (repo private)** | Init git local + `.gitignore`; đẩy lên remote cần user xác nhận/đăng nhập (tool không tự push ra ngoài) |
 | **Claude Code** | Sinh & sửa code |
 

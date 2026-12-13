@@ -14,16 +14,19 @@ dependencies {
     testImplementation("org.junit.jupiter:junit-jupiter:5.10.2")
 }
 
-// WORKAROUND (AF_UNIX bug trên Windows build 26200): Gradle daemon chạy JDK 11
-// (NIO Selector OK), nhưng biên dịch bằng cách fork thẳng javac.exe của JDK 21
-// -> ra bytecode Java 17 tương thích Burp, và javac không mở Selector nên không dính bug.
-// Khi OS được sửa (AF_UNIX hoạt động lại), có thể bỏ khối fork này và chạy JDK 21/26 bình thường.
+// Compile to Java 17 bytecode (Burp-compatible).
+//
+// LOCAL WORKAROUND only: some Windows builds have a broken AF_UNIX, which makes the Gradle
+// daemon fail on JDK 17+. ./build.sh then runs the daemon on JDK 11 and passes
+// -Pparamstorm.jdk21Home=<jdk21> so compilation forks JDK 21's javac directly.
+// On CI (and any healthy machine) this property is absent and we compile normally.
 val jdk21Home = providers.gradleProperty("paramstorm.jdk21Home").orNull
-    ?: "C:/Users/OgaT4tsumi/.jdks/ms-21.0.11"
 tasks.withType<JavaCompile> {
     options.release.set(17)
-    options.isFork = true
-    options.forkOptions.executable = "$jdk21Home/bin/javac.exe"
+    if (jdk21Home != null) {
+        options.isFork = true
+        options.forkOptions.executable = "$jdk21Home/bin/javac.exe"
+    }
 }
 
 // LƯU Ý: `./gradlew test` KHÔNG chạy được trên máy này — test worker (JDK 17+) mở
