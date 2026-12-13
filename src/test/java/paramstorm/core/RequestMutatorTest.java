@@ -47,7 +47,27 @@ class RequestMutatorTest {
     void replaceChangesFormBodyValue() {
         FuzzPoint p = new FuzzPoint(ParamLocation.FORM_BODY, "ip", "127.0.0.1");
         String out = new RequestMutator().mutate(formReq(), p, MutationType.REPLACE, "'");
-        assertTrue(out.endsWith("ip='"));
+        assertTrue(out.endsWith("ip=%27"), out);   // ' is url-encoded
+    }
+
+    @Test
+    void formBodyEncodesCharsThatWouldBreakTheBody() {
+        RequestParts req = RequestParts.parse("POST / HTTP/1.1\r\nHost: x\r\n"
+                + "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: 7\r\n\r\na=1&b=2");
+        FuzzPoint p = new FuzzPoint(ParamLocation.FORM_BODY, "a", "1");
+        String out = new RequestMutator().mutate(req, p, MutationType.REPLACE, "x&y=z");
+        // payload encoded so it stays a single value; b=2 untouched
+        assertTrue(out.endsWith("a=x%26y%3Dz&b=2"), out);
+    }
+
+    @Test
+    void jsonReplaceEscapesPayloadAndKeepsValidJson() {
+        RequestParts req = RequestParts.parse("POST / HTTP/1.1\r\nHost: x\r\n"
+                + "Content-Type: application/json\r\nContent-Length: 20\r\n\r\n{\"user\":\"bob\"}");
+        FuzzPoint p = new FuzzPoint(ParamLocation.JSON_BODY, "user", "bob");
+        String out = new RequestMutator().mutate(req, p, MutationType.REPLACE, "a\"b\\c");
+        // quote and backslash are escaped so the JSON stays well-formed
+        assertTrue(out.endsWith("{\"user\":\"a\\\"b\\\\c\"}"), out);
     }
 
     @Test

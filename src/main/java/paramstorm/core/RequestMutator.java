@@ -65,7 +65,8 @@ public final class RequestMutator {
     }
 
     private String mutateFormBody(RequestParts req, FuzzPoint point, MutationType type, String payload) {
-        List<String> rebuilt = mutatePairs(req.body(), point.name(), type, payload);
+        // URL-encode như query: payload chứa & = + space ... sẽ phá cấu trúc a=1&b=2 nếu để thô.
+        List<String> rebuilt = mutatePairs(req.body(), point.name(), type, urlEncode(payload));
         return req.withBody(String.join("&", rebuilt)).toRaw();
     }
 
