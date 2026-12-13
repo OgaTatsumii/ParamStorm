@@ -73,28 +73,40 @@ final class PayloadPanel extends JPanel {
         label.setFont(label.getFont().deriveFont(Font.PLAIN, 11f));
         label.setForeground(Palette.MUTE);
 
-        JButton selectAll = new JButton("Select all");
-        selectAll.setBorderPainted(false);
-        selectAll.setContentAreaFilled(false);
-        selectAll.setForeground(Palette.ACCENT);
-        selectAll.setFont(selectAll.getFont().deriveFont(Font.PLAIN, 11f));
-        selectAll.setMargin(new Insets(0, 0, 0, 0));
-        selectAll.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        selectAll.addActionListener(e -> {
-            for (String name : store.groupNames()) {
-                store.setGroupEnabled(name, true);
-            }
-            rebuildSets();
-            updateTotals();
-        });
+        JButton selectAll = linkButton("Select all", true);
+        JButton deselectAll = linkButton("Deselect all", false);
+
+        JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 10, 0));
+        actions.setOpaque(false);
+        actions.add(selectAll);
+        actions.add(deselectAll);
 
         JPanel row = new JPanel(new BorderLayout());
         row.setOpaque(false);
         row.setBorder(BorderFactory.createEmptyBorder(6, 10, 2, 6));
         row.setAlignmentX(LEFT_ALIGNMENT);
         row.add(label, BorderLayout.WEST);
-        row.add(selectAll, BorderLayout.EAST);
+        row.add(actions, BorderLayout.EAST);
         return row;
+    }
+
+    /** "Select all" / "Deselect all" link-style button that toggles every preset. */
+    private JButton linkButton(String text, boolean enable) {
+        JButton b = new JButton(text);
+        b.setBorderPainted(false);
+        b.setContentAreaFilled(false);
+        b.setForeground(Palette.ACCENT);
+        b.setFont(b.getFont().deriveFont(Font.PLAIN, 11f));
+        b.setMargin(new Insets(0, 0, 0, 0));
+        b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        b.addActionListener(e -> {
+            for (String name : store.groupNames()) {
+                store.setGroupEnabled(name, enable);
+            }
+            rebuildSets();
+            updateTotals();
+        });
+        return b;
     }
 
     /**
