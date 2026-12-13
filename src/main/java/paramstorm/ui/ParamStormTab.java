@@ -56,7 +56,7 @@ public final class ParamStormTab {
     private final AccentButton startButton = new AccentButton("Start Fuzz", true);
     private final AccentButton cancelButton = new AccentButton("Cancel", false);
     private final AccentButton clearButton = new AccentButton("Clear", false);
-    private final JCheckBox onlyFlagged = new JCheckBox("Only HIT / OUTLIER");
+    private final AccentButton onlyFlagged = new AccentButton("Only HIT / OUTLIER", false);
     private final JProgressBar progress = new JProgressBar(0, 100);
     private final JSpinner threadSpinner = new JSpinner(new SpinnerNumberModel(15, 1, 64, 1));
     private final JComboBox<String> rateCombo =
@@ -185,7 +185,8 @@ public final class ParamStormTab {
         cancelButton.addActionListener(e -> cancelFuzz());
         clearButton.addActionListener(e -> clearResults());
         onlyFlagged.addActionListener(e -> {
-            filter.onlyFlagged = onlyFlagged.isSelected();
+            filter.onlyFlagged = !filter.onlyFlagged;
+            onlyFlagged.setActive(filter.onlyFlagged);
             applyFilter();
         });
 
@@ -604,11 +605,13 @@ public final class ParamStormTab {
         form.add(rateRow, g);
 
         g.gridx = 0; g.gridy = 2; g.gridwidth = 2;
-        JLabel hint = new JLabel("<html><i>Unlimited = bắn hết sức theo threads. "
-                + "Preset nhanh: 10/15/20/30/50.</i></html>");
+        JLabel hint = new JLabel("Unlimited = bắn hết sức theo threads. Preset nhanh: 10/15/20/30/50.");
         hint.setForeground(Palette.MUTE);
+        hint.setFont(hint.getFont().deriveFont(Font.ITALIC, 11f));
         form.add(hint, g);
 
+        // Áp theme của Burp cho dialog để khỏi lạc tông (JOptionPane mặc định là Metal L&F).
+        api.userInterface().applyThemeToComponent(form);
         JOptionPane.showMessageDialog(root, form, "ParamStorm Settings", JOptionPane.PLAIN_MESSAGE);
     }
 
@@ -983,6 +986,7 @@ public final class ParamStormTab {
     private static final class AccentButton extends JButton {
 
         private final boolean primary;
+        private boolean active;   // dùng cho nút bật/tắt (vd Only HIT/OUTLIER)
 
         AccentButton(String text, boolean primary) {
             super(text);
@@ -997,23 +1001,31 @@ public final class ParamStormTab {
             setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         }
 
+        /** Bật/tắt trạng thái "đang chọn": active = tô đặc accent chữ trắng, tắt = viền. */
+        void setActive(boolean on) {
+            this.active = on;
+            setForeground(on ? Color.WHITE : Palette.ACCENT);
+            repaint();
+        }
+
         @Override
         protected void paintComponent(Graphics g) {
             Graphics2D g2 = (Graphics2D) g.create();
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
 
-            Color base = primary ? Palette.ACCENT : Palette.ACCENT_SOFT;
+            boolean filled = primary || active;
+            Color base = filled ? Palette.ACCENT : Palette.ACCENT_SOFT;
             if (!isEnabled()) {
                 base = Palette.MUTE;
             } else if (getModel().isPressed()) {
                 base = base.darker();
             } else if (getModel().isRollover()) {
-                base = primary ? Palette.ACCENT.brighter() : Palette.ACCENT_SOFT.brighter();
+                base = filled ? Palette.ACCENT.brighter() : Palette.ACCENT_SOFT.brighter();
             }
 
             g2.setColor(base);
             g2.fillRoundRect(0, 0, getWidth(), getHeight(), 3, 3);
-            if (!primary) {
+            if (!filled) {
                 g2.setColor(Palette.ACCENT);
                 g2.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 3, 3);
             }
