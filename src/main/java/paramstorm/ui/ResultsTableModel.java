@@ -42,6 +42,13 @@ final class ResultsTableModel extends AbstractTableModel {
         }
     }
 
+    /** Drop all result rows belonging to a removed request. */
+    void removeByRequestKey(String key) {
+        if (rows.removeIf(r -> key.equals(r.requestKey()))) {
+            fireTableDataChanged();
+        }
+    }
+
     FuzzResult rowAt(int modelRow) {
         return rows.get(modelRow);
     }

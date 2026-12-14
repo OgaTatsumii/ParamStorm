@@ -97,7 +97,7 @@ public final class ParamStormTab {
         this.api = api;
         this.requestEditor = api.userInterface().createHttpRequestEditor();
         this.responseEditor = api.userInterface().createHttpResponseEditor(EditorOptions.READ_ONLY);
-        this.requestsPanel = new RequestsPanel(this::onRequestSelected);
+        this.requestsPanel = new RequestsPanel(this::onRequestSelected, this::onRequestRemoved);
         this.payloadPanel = new PayloadPanel(payloadStore, requestsPanel::requestCount,
                 this::refreshPresetChoices);
 
@@ -801,6 +801,15 @@ public final class ParamStormTab {
                 cancelButton.setEnabled(false);
             });
         }, "paramstorm-markers").start();
+    }
+
+    /** Called when a request card's ✕ is clicked: drop its data and results. */
+    private void onRequestRemoved(String key) {
+        loaded.remove(key);
+        selectionPoints.remove(key);
+        tableModel.removeByRequestKey(key);
+        payloadPanel.refreshTotals();
+        refreshStats();
     }
 
     private static String hostOf(HttpRequestResponse rr) {

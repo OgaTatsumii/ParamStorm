@@ -31,6 +31,7 @@ final class RequestsPanel extends JPanel {
     private final JPanel listBox = new ScrollFitPanel();
     private final JCheckBox selectAll = new JCheckBox("All requests", true);
     private final Consumer<String> onSelect;
+    private final Consumer<String> onRemove;
     private ToIntFunction<String> counter = key -> 0;
 
     private final Map<String, Entry> entries = new LinkedHashMap<>();
@@ -41,9 +42,10 @@ final class RequestsPanel extends JPanel {
     private final Map<String, JPanel> cardsByKey = new LinkedHashMap<>();
     private String selectedKey;
 
-    RequestsPanel(Consumer<String> onSelect) {
+    RequestsPanel(Consumer<String> onSelect, Consumer<String> onRemove) {
         super(new BorderLayout());
         this.onSelect = onSelect;
+        this.onRemove = onRemove;
 
         listBox.setLayout(new BoxLayout(listBox, BoxLayout.Y_AXIS));
         listBox.setBorder(BorderFactory.createEmptyBorder(6, 6, 6, 6));
@@ -85,6 +87,39 @@ final class RequestsPanel extends JPanel {
         listBox.add(Box.createVerticalStrut(5));
         listBox.revalidate();
         listBox.repaint();
+    }
+
+    /** Remove a loaded request (and its card). Clears the filter if it was the selected one. */
+    void removeEntry(String key) {
+        if (!entries.containsKey(key)) {
+            return;
+        }
+        entries.remove(key);
+        included.remove(key);
+        selectedParams.remove(key);
+        includeCheckboxes.remove(key);
+        countLabels.remove(key);
+        cardsByKey.remove(key);
+        if (key.equals(selectedKey)) {
+            selectedKey = null;
+            onSelect.accept(null);   // drop the request filter
+        }
+        rebuildList();
+        if (onRemove != null) {
+            onRemove.accept(key);    // let the tab drop results + selection points
+        }
+    }
+
+    private void rebuildList() {
+        listBox.removeAll();
+        for (Entry e : entries.values()) {
+            listBox.add(buildCard(e));
+            listBox.add(Box.createVerticalStrut(5));
+        }
+        listBox.revalidate();
+        listBox.repaint();
+        refreshCounts();
+        refreshHighlight();
     }
 
     List<Entry> entries() {
@@ -142,7 +177,7 @@ final class RequestsPanel extends JPanel {
         cardsByKey.put(key, card);
 
         JCheckBox include = new JCheckBox();
-        include.setSelected(true);
+        include.setSelected(Boolean.TRUE.equals(included.getOrDefault(key, true)));
         include.setOpaque(false);
         include.setToolTipText("Include this request when fuzzing");
         include.addActionListener(e -> {
@@ -177,10 +212,22 @@ final class RequestsPanel extends JPanel {
         JLabel caret = new JLabel(hasParams ? ">" : "");
         caret.setForeground(Palette.MUTE);
 
+        JButton remove = new JButton("\u2715");   // multiplication X ("remove")
+        remove.setToolTipText("Remove this request");
+        remove.setForeground(Palette.ERR_TEXT);
+        remove.setFont(remove.getFont().deriveFont(Font.BOLD, 11f));
+        remove.setMargin(new Insets(0, 4, 0, 4));
+        remove.setFocusPainted(false);
+        remove.setContentAreaFilled(false);
+        remove.setBorderPainted(false);
+        remove.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        remove.addActionListener(e -> removeEntry(key));
+
         JPanel trailing = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
         trailing.setOpaque(false);
         trailing.add(count);
         trailing.add(caret);
+        trailing.add(remove);
 
         JPanel header = new JPanel(new BorderLayout(6, 0));
         header.setOpaque(false);
