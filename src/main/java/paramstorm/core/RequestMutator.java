@@ -29,9 +29,10 @@ public final class RequestMutator {
         String raw = req.toRaw();
         int start = Math.max(0, Math.min(point.start(), raw.length()));
         int end = Math.max(start, Math.min(point.end(), raw.length()));
+        PayloadEncoding enc = point.encoding() == null ? PayloadEncoding.RAW : point.encoding();
         String mid = switch (type) {
-            case REPLACE -> payload;
-            case APPEND -> point.originalValue() + payload;
+            case REPLACE -> enc.encode(payload);
+            case APPEND -> point.originalValue() + enc.encode(payload);
             case REMOVE -> "";
         };
         String spliced = raw.substring(0, start) + mid + raw.substring(end);

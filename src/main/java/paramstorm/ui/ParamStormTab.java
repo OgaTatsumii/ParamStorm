@@ -15,6 +15,7 @@ import paramstorm.core.FuzzPoint;
 import paramstorm.core.FuzzResult;
 import paramstorm.core.MarkerParser;
 import paramstorm.core.ParamExtractor;
+import paramstorm.core.PayloadEncoding;
 import paramstorm.core.PayloadStore;
 import paramstorm.core.RequestParts;
 import paramstorm.engine.FuzzEngine;
@@ -84,7 +85,8 @@ public final class ParamStormTab {
     private final AccentButton organizerButton = new AccentButton("Send to Organizer", false);
     private final AccentButton addMarkerButton = new AccentButton("Add §", false);
     private final AccentButton clearMarkerButton = new AccentButton("Clear §", false);
-    private final AccentButton fuzzMarkerButton = new AccentButton("Fuzz § positions", true);
+    private final JComboBox<String> encodingCombo =
+            new JComboBox<>(new String[]{"Auto", "Raw", "Query", "Form", "JSON", "XML"});
     private HttpService currentService;
     private volatile FuzzEngine runningEngine;
 
@@ -108,11 +110,13 @@ public final class ParamStormTab {
         sendButton.addActionListener(e -> sendManually());
         organizerButton.setEnabled(false);
         organizerButton.addActionListener(e -> sendToOrganizer());
-        addMarkerButton.setToolTipText("Select a span in the request, then click to mark it as §...§");
+        addMarkerButton.setToolTipText("Select a span in the request, then click to mark it as §...§."
+                + " Start Fuzz then fuzzes the marked positions.");
         addMarkerButton.addActionListener(e -> addMarker());
         clearMarkerButton.addActionListener(e -> clearMarkers());
-        fuzzMarkerButton.setToolTipText("Fuzz the marked §...§ positions (sniper mode)");
-        fuzzMarkerButton.addActionListener(e -> fuzzMarkers());
+        encodingCombo.setToolTipText("How to encode marker payloads. Auto = detect by position"
+                + " (query / form / JSON / XML).");
+        encodingCombo.setMaximumSize(new Dimension(90, 24));
 
         JPanel editorsToolbar = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
         editorsToolbar.setBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, Palette.BORDER));
@@ -121,7 +125,8 @@ public final class ParamStormTab {
         editorsToolbar.add(new JLabel("  |  "));
         editorsToolbar.add(addMarkerButton);
         editorsToolbar.add(clearMarkerButton);
-        editorsToolbar.add(fuzzMarkerButton);
+        editorsToolbar.add(new JLabel("Encode:"));
+        editorsToolbar.add(encodingCombo);
 
         JSplitPane editorsSplit = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT,
                 requestEditor.uiComponent(), responseEditor.uiComponent());
@@ -569,7 +574,8 @@ public final class ParamStormTab {
             String selectedText = raw.substring(start, end);
             String key = "req" + (requestCounter++);
             loaded.put(key, rr);
-            selectionPoints.put(key, FuzzPoint.selection(start, end, selectedText));
+            PayloadEncoding enc = PayloadEncoding.detect(raw, start);   // auto by position
+            selectionPoints.put(key, FuzzPoint.selection(start, end, selectedText, enc));
 
             // Hiện rõ đây là vùng chọn: tên "[sel]" + preview đoạn đang bôi đen làm "param".
             String preview = selectedText.length() > 24 ? selectedText.substring(0, 24) + "..." : selectedText;
@@ -723,6 +729,19 @@ public final class ParamStormTab {
         setEditorText(MarkerParser.stripMarkers(requestEditor.getRequest().toString()));
     }
 
+    /** Encoding chosen in the combo; null means "Auto" (detect by position). */
+    private PayloadEncoding selectedEncoding() {
+        String v = String.valueOf(encodingCombo.getSelectedItem());
+        return switch (v) {
+            case "Raw" -> PayloadEncoding.RAW;
+            case "Query" -> PayloadEncoding.QUERY;
+            case "Form" -> PayloadEncoding.FORM;
+            case "JSON" -> PayloadEncoding.JSON;
+            case "XML" -> PayloadEncoding.XML;
+            default -> null;   // Auto
+        };
+    }
+
     /** Fuzz đúng các vị trí §...§ trong editor (sniper: mỗi lần chỉ thay 1 vị trí). */
     private void fuzzMarkers() {
         if (currentService == null) {
@@ -745,11 +764,13 @@ public final class ParamStormTab {
             return;
         }
 
+        String cleanRaw = marked.clean();
+        PayloadEncoding chosen = selectedEncoding();   // null = Auto (detect per position)
         List<FuzzPoint> points = new ArrayList<>();
         for (int[] r : marked.ranges()) {
-            points.add(FuzzPoint.selection(r[0], r[1], marked.clean().substring(r[0], r[1])));
+            PayloadEncoding enc = chosen != null ? chosen : PayloadEncoding.detect(cleanRaw, r[0]);
+            points.add(FuzzPoint.selection(r[0], r[1], cleanRaw.substring(r[0], r[1]), enc));
         }
-        String cleanRaw = marked.clean();
         HttpService service = currentService;
         String key = "mark" + (requestCounter++);
         HttpRequestResponse base = HttpRequestResponse.httpRequestResponse(
@@ -769,7 +790,6 @@ public final class ParamStormTab {
         FuzzEngine engine = newEngine();
         runningEngine = engine;
         startButton.setEnabled(false);
-        fuzzMarkerButton.setEnabled(false);
         cancelButton.setEnabled(true);
         progress.setValue(0);
         fuzzStartMs = System.currentTimeMillis();
@@ -797,7 +817,6 @@ public final class ParamStormTab {
             SwingUtilities.invokeLater(() -> {
                 progress.setValue(cancelled ? progress.getValue() : 100);
                 startButton.setEnabled(true);
-                fuzzMarkerButton.setEnabled(true);
                 cancelButton.setEnabled(false);
             });
         }, "paramstorm-markers").start();
@@ -900,6 +919,13 @@ public final class ParamStormTab {
     }
 
     private void startFuzz() {
+        // Auto-recognize: if the editor has §...§ markers, fuzz those exact positions instead.
+        if (currentService != null
+                && MarkerParser.hasMarkers(requestEditor.getRequest().toString())) {
+            fuzzMarkers();
+            return;
+        }
+
         List<RequestsPanel.Entry> selected = requestsPanel.includedEntries();
         List<String> payloads = payloadPanel.activePayloads();
         if (selected.isEmpty() || payloads.isEmpty()) {

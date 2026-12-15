@@ -114,6 +114,17 @@ class RequestMutatorTest {
     }
 
     @Test
+    void selectionWithJsonEncodingEscapesPayload() {
+        String raw = "POST /a HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n"
+                + "Content-Length: 14\r\n\r\n{\"user\":\"bob\"}";
+        int start = raw.indexOf("bob");
+        FuzzPoint p = FuzzPoint.selection(start, start + 3, "bob", PayloadEncoding.JSON);
+        String out = new RequestMutator().mutate(RequestParts.parse(raw), p, MutationType.REPLACE, "a\"b");
+        // the quote is escaped so the JSON stays valid
+        assertTrue(out.endsWith("{\"user\":\"a\\\"b\"}"), out);
+    }
+
+    @Test
     void selectionInBodyUpdatesContentLength() {
         String raw = "POST /a HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r\n\r\nid=1";
         int start = raw.length() - 1;   // ký tự "1" cuối body
