@@ -76,6 +76,19 @@ class AnalyzerTest {
     }
 
     @Test
+    void reflectionDetected() {
+        assertTrue(Analyzer.isReflected("<p><svg onload=1></p>", "<svg onload=1>"));
+        assertTrue(Analyzer.isReflected("hello {{7*7}} world", "{{7*7}}"));
+    }
+
+    @Test
+    void reflectionIgnoresNoiseAndEncoded() {
+        assertFalse(Analyzer.isReflected("a,b,c", ","));               // single trivial char
+        assertFalse(Analyzer.isReflected("x&lt;svg&gt;x", "<svg>"));   // encoded, not reflected raw
+        assertFalse(Analyzer.isReflected("nothing here", "{{7*7}}"));
+    }
+
+    @Test
     void smallGroupHasNoOutlier() {
         java.util.List<FuzzResult> group = new java.util.ArrayList<>();
         group.add(result(200, 1000, 100));

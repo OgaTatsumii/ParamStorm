@@ -14,6 +14,8 @@ public final class FuzzResult {
     private long timeMs;
     private boolean hit;
     private boolean outlier;
+    private boolean reflected;           // payload phản chiếu trong response -> khả năng XSS
+    private boolean oob;                 // có interaction Collaborator -> OOB
     private String rawRequest = "";     // raw request đã bắn, để xem trong viewer
     private String rawResponse = "";    // raw response nhận về, để xem trong viewer
     private double lengthDeltaPercent;  // % lệch độ dài so với baseline (có dấu)
@@ -50,13 +52,24 @@ public final class FuzzResult {
     public void setLengthDeltaPercent(double v) { this.lengthDeltaPercent = v; }
 
     /** Không có response (status 0) coi như lỗi; ngoài ra outlier ưu tiên hơn hit. */
+    public boolean isReflected() { return reflected; }
+    public void setReflected(boolean v) { this.reflected = v; }
+    public boolean isOob() { return oob; }
+    public void setOob(boolean v) { this.oob = v; }
+
     public Flag flag() {
+        if (oob) {
+            return Flag.OOB;          // mạnh nhất: xác nhận out-of-band
+        }
         if (status == 0) {
             return Flag.ERROR;
         }
         if (outlier) {
             return Flag.OUTLIER;
         }
-        return hit ? Flag.HIT : Flag.NONE;
+        if (hit) {
+            return Flag.HIT;
+        }
+        return reflected ? Flag.REFLECTED : Flag.NONE;
     }
 }

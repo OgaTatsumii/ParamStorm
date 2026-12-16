@@ -55,7 +55,7 @@ public final class FuzzEngine {
      * @param onProgress  callback tiến độ (số variant đã xong, tổng số variant)
      */
     public void run(String requestKey, String rawBaseline, HttpService service, List<String> payloads,
-                    Set<String> paramFilter, List<FuzzPoint> manualPoints,
+                    Set<String> paramFilter, List<FuzzPoint> manualPoints, OobSession oob,
                     Consumer<FuzzResult> onResult, ProgressListener onProgress) {
         if (cancelled) {
             return;
@@ -107,6 +107,34 @@ public final class FuzzEngine {
         for (List<FuzzResult> group : byParam.values()) {
             analyzer.detectOutliers(group);
         }
+
+        // Out-of-band pass: inject a unique collaborator domain per (point × OOB template),
+        // send it, and remember the interaction id so the UI can poll for callbacks later.
+        if (oob != null && !cancelled) {
+            RequestMutator mutator = new RequestMutator();
+            for (FuzzPoint p : points) {
+                for (String template : OobSession.TEMPLATES) {
+                    if (cancelled) {
+                        return;
+                    }
+                    OobSession.Generated g = oob.generate();
+                    String payload = template.replace(OobSession.HOST, g.domain());
+                    String raw = mutator.mutate(req, p, MutationType.REPLACE, payload);
+                    try {
+                        long wait = pacer.waitMillis(System.currentTimeMillis());
+                        if (wait > 0) {
+                            Thread.sleep(wait);
+                        }
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        return;
+                    }
+                    FuzzResult r = send(requestKey, raw, service, p, MutationType.REPLACE, payload, label);
+                    oob.track(g.id(), r);
+                    onResult.accept(r);
+                }
+            }
+        }
     }
 
     /** Số variant sẽ bắn cho một request với tập payload + param filter cho trước (để tính tiến độ). */
@@ -155,6 +183,10 @@ public final class FuzzEngine {
             r.setWords(body.isBlank() ? 0 : body.trim().split("\\s+").length);
             r.setLines((int) body.chars().filter(c -> c == '\n').count());
             r.setRawResponse(response.toString());
+            // reflection: payload xuất hiện nguyên vẹn trong response -> khả năng XSS
+            if (payload != null && !payload.isEmpty()) {
+                r.setReflected(Analyzer.isReflected(body, payload));
+            }
         }
         return r;
     }

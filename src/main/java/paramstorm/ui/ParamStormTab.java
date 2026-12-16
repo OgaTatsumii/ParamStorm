@@ -19,6 +19,7 @@ import paramstorm.core.PayloadEncoding;
 import paramstorm.core.PayloadStore;
 import paramstorm.core.RequestParts;
 import paramstorm.engine.FuzzEngine;
+import paramstorm.engine.OobSession;
 
 import javax.swing.*;
 import javax.swing.event.DocumentEvent;
@@ -57,12 +58,14 @@ public final class ParamStormTab {
     private final AccentButton startButton = new AccentButton("Start Fuzz", true);
     private final AccentButton cancelButton = new AccentButton("Cancel", false);
     private final AccentButton clearButton = new AccentButton("Clear", false);
-    private final AccentButton onlyFlagged = new AccentButton("Only HIT / OUTLIER", false);
+    private final AccentButton onlyFlagged = new AccentButton("Only flagged", false);
     private final JProgressBar progress = new JProgressBar(0, 100);
     private final JSpinner threadSpinner = new JSpinner(new SpinnerNumberModel(15, 1, 64, 1));
     private final JSpinner rateSpinner = new JSpinner(new SpinnerNumberModel(20, 1, 1000, 1));
     private final JCheckBox unlimitedToggle = new JCheckBox("Unlimited (no rate limit)", true);
     private final JSpinner latencySpinner = new JSpinner(new SpinnerNumberModel(300, 1, 60000, 50));
+    private final JCheckBox oobToggle = new JCheckBox("Use Burp Collaborator (OOB)");
+    private OobSession oobSession;
     private final AccentButton settingsButton = new AccentButton("Settings", false);
     private final JLabel rateLabel = new JLabel();
     private volatile long fuzzStartMs;
@@ -394,10 +397,12 @@ public final class ParamStormTab {
     /** Bấm cột Flag lần đầu (tăng dần) phải đẩy HIT/OUTLIER lên đầu, nên xếp theo độ đáng chú ý. */
     private static int flagRank(Flag flag) {
         return switch (flag) {
-            case HIT -> 0;
-            case OUTLIER -> 1;
-            case ERROR -> 2;
-            case NONE -> 3;
+            case OOB -> 0;
+            case HIT -> 1;
+            case OUTLIER -> 2;
+            case REFLECTED -> 3;
+            case ERROR -> 4;
+            case NONE -> 5;
         };
     }
 
@@ -523,6 +528,8 @@ public final class ParamStormTab {
         int hits = 0;
         int outliers = 0;
         int errors = 0;
+        int reflected = 0;
+        int oob = 0;
         long totalTime = 0;
         for (int view = 0; view < visible; view++) {
             FuzzResult r = tableModel.rowAt(table.convertRowIndexToModel(view));
@@ -532,10 +539,16 @@ public final class ParamStormTab {
                 case ERROR -> errors++;
                 default -> { }
             }
+            if (r.isReflected()) {
+                reflected++;
+            }
+            if (r.isOob()) {
+                oob++;
+            }
             totalTime += r.timeMs();
         }
         long avg = visible == 0 ? 0 : totalTime / visible;
-        statsBar.update(visible, hits, outliers, errors, avg);
+        statsBar.update(visible, hits, outliers, reflected, oob, errors, avg);
         countLabel.setText(visible + " results");
     }
 
@@ -646,6 +659,19 @@ public final class ParamStormTab {
         hint.setFont(hint.getFont().deriveFont(Font.ITALIC, 11f));
         g.gridy = 6;
         form.add(hint, g);
+
+        // Out-of-band (Burp Collaborator)
+        g.gridy = 7;
+        form.add(new JSeparator(), g);
+        g.gridy = 8;
+        oobToggle.setToolTipText("Also send OOB payloads with a unique Collaborator domain and"
+                + " poll for callbacks (blind SSRF / RCE / Log4Shell / XXE). Needs Burp Pro.");
+        form.add(oobToggle, g);
+        JLabel oobHint = new JLabel("Adds SSRF/JNDI/DNS payloads per parameter; results flagged OOB on a callback.");
+        oobHint.setForeground(Palette.MUTE);
+        oobHint.setFont(oobHint.getFont().deriveFont(Font.ITALIC, 11f));
+        g.gridy = 9;
+        form.add(oobHint, g);
 
         // live estimate wiring
         Runnable recompute = () -> {
@@ -789,6 +815,7 @@ public final class ParamStormTab {
                            List<String> payloads, List<FuzzPoint> points) {
         FuzzEngine engine = newEngine();
         runningEngine = engine;
+        OobSession oob = activeOob();
         startButton.setEnabled(false);
         cancelButton.setEnabled(true);
         progress.setValue(0);
@@ -797,7 +824,7 @@ public final class ParamStormTab {
         new Thread(() -> {
             int total = Math.max(FuzzEngine.variantCount(raw, payloads, Set.of(), points), 1);
             int[] done = {0};
-            engine.run(key, raw, service, payloads, Set.of(), points,
+            engine.run(key, raw, service, payloads, Set.of(), points, oob,
                     result -> SwingUtilities.invokeLater(() -> {
                         tableModel.add(result);
                         refreshStats();
@@ -818,8 +845,53 @@ public final class ParamStormTab {
                 progress.setValue(cancelled ? progress.getValue() : 100);
                 startButton.setEnabled(true);
                 cancelButton.setEnabled(false);
+                if (oob != null) {
+                    startOobPolling(oob);
+                }
             });
         }, "paramstorm-markers").start();
+    }
+
+    /** Lazily create the Collaborator session when OOB is enabled; null if disabled/unavailable. */
+    private OobSession activeOob() {
+        if (!oobToggle.isSelected()) {
+            return null;
+        }
+        if (oobSession == null) {
+            try {
+                oobSession = new OobSession(api.collaborator().createClient());
+            } catch (RuntimeException ex) {
+                JOptionPane.showMessageDialog(root,
+                        "Burp Collaborator is not available: " + ex.getMessage()
+                                + "\nNeeds Burp Pro with a reachable Collaborator server.",
+                        "ParamStorm", JOptionPane.WARNING_MESSAGE);
+                oobToggle.setSelected(false);
+                return null;
+            }
+        }
+        return oobSession;
+    }
+
+    /** Poll the collaborator for ~60s after a run; mark OOB hits and refresh the table. */
+    private void startOobPolling(OobSession oob) {
+        new Thread(() -> {
+            for (int i = 0; i < 12; i++) {
+                try {
+                    Thread.sleep(5000);
+                } catch (InterruptedException e) {
+                    return;
+                }
+                List<FuzzResult> hits = oob.poll();
+                if (!hits.isEmpty()) {
+                    api.logging().logToOutput("ParamStorm OOB: " + hits.size()
+                            + " Collaborator interaction(s) received!");
+                    SwingUtilities.invokeLater(() -> {
+                        tableModel.refreshFlags();
+                        refreshStats();
+                    });
+                }
+            }
+        }, "paramstorm-oob-poll").start();
     }
 
     /** Called when a request card's ✕ is clicked: drop its data and results. */
@@ -946,6 +1018,8 @@ public final class ParamStormTab {
                     + " selected request(s) with no fuzzable param");
         }
 
+        OobSession oob = activeOob();   // null unless Collaborator OOB is enabled
+
         startButton.setEnabled(false);
         startButton.setText("Fuzzing...");
         cancelButton.setEnabled(true);
@@ -972,7 +1046,7 @@ public final class ParamStormTab {
                 HttpRequestResponse rr = loaded.get(entry.key());
                 Set<String> paramFilter = requestsPanel.selectedParamsFor(entry.key());
                 engine.run(entry.key(), rr.request().toString(), rr.httpService(), payloads, paramFilter,
-                        manualPointsFor(entry.key()),
+                        manualPointsFor(entry.key()), oob,
                         result -> SwingUtilities.invokeLater(() -> {
                             tableModel.add(result);
                             refreshStats();
@@ -996,6 +1070,9 @@ public final class ParamStormTab {
                 startButton.setEnabled(true);
                 startButton.setText("Start Fuzz");
                 cancelButton.setEnabled(false);
+                if (oob != null) {
+                    startOobPolling(oob);
+                }
             });
         }, "paramstorm-fuzz").start();
     }
@@ -1124,6 +1201,8 @@ public final class ParamStormTab {
         private final JLabel done = new JLabel();
         private final JLabel hit = new JLabel();
         private final JLabel outlier = new JLabel();
+        private final JLabel reflected = new JLabel();
+        private final JLabel oob = new JLabel();
         private final JLabel err = new JLabel();
         private final JLabel avg = new JLabel();
 
@@ -1133,6 +1212,9 @@ public final class ParamStormTab {
             done.setFont(done.getFont().deriveFont(Font.BOLD));
             hit.setForeground(Palette.STATUS_2XX);
             outlier.setForeground(Palette.OUT_FG);
+            reflected.setForeground(Palette.HIT_FG);
+            oob.setForeground(Palette.ERR_TEXT);
+            oob.setFont(oob.getFont().deriveFont(Font.BOLD));
             err.setForeground(Palette.ERR_TEXT);
             avg.setForeground(Palette.DIM);
 
@@ -1142,6 +1224,10 @@ public final class ParamStormTab {
             add(hit);
             add(separator());
             add(outlier);
+            add(separator());
+            add(reflected);
+            add(separator());
+            add(oob);
             add(separator());
             add(err);
             add(separator());
@@ -1154,10 +1240,12 @@ public final class ParamStormTab {
             return dot;
         }
 
-        void update(int total, int hits, int outliers, int errors, long avgMs) {
+        void update(int total, int hits, int outliers, int reflectedN, int oobN, int errors, long avgMs) {
             done.setText(String.valueOf(total));
             hit.setText(hits + " hit");
             outlier.setText(outliers + " outlier");
+            reflected.setText(reflectedN + " xss?");
+            oob.setText(oobN + " oob");
             err.setText(errors + " err");
             avg.setText("avg " + avgMs + " ms");
         }
@@ -1219,7 +1307,7 @@ public final class ParamStormTab {
                     @Override
                     public boolean include(Entry<? extends ResultsTableModel, ? extends Integer> entry) {
                         Object value = entry.getValue(ResultsTableModel.COL_FLAG);
-                        return value == Flag.HIT || value == Flag.OUTLIER;
+                        return value instanceof Flag f && f != Flag.NONE;
                     }
                 });
             }

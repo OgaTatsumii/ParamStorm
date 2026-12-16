@@ -64,6 +64,21 @@ final class CellRenderers {
                     label.setForeground(Palette.OUT_FG);
                     tagBg = Palette.OUT_BG;
                 }
+                case REFLECTED -> {
+                    label.setText("XSS?");
+                    label.setForeground(Palette.HIT_FG);
+                    tagBg = Palette.HIT_BG;
+                }
+                case OOB -> {
+                    label.setText("OOB");
+                    label.setForeground(Color.WHITE);
+                    tagBg = Palette.ERR_TEXT;
+                }
+                case ERROR -> {
+                    label.setText("ERR");
+                    label.setForeground(Palette.ERR_TEXT);
+                    tagBg = null;
+                }
                 default -> {
                     label.setText("");
                     tagBg = null;
