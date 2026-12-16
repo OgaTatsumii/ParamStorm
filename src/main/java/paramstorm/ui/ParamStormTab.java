@@ -869,6 +869,7 @@ public final class ParamStormTab {
                 return null;
             }
         }
+        oobSession.setTemplates(payloadStore.activeOobTemplates());   // from the enabled OOB presets
         return oobSession;
     }
 

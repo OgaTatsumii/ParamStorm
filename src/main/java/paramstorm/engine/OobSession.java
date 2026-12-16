@@ -37,9 +37,19 @@ public final class OobSession {
 
     private final CollaboratorClient client;
     private final Map<String, FuzzResult> byInteractionId = new ConcurrentHashMap<>();
+    private volatile List<String> templates = TEMPLATES;
 
     public OobSession(CollaboratorClient client) {
         this.client = client;
+    }
+
+    /** OOB payload templates to send (each contains {@link #HOST}); set from the enabled OOB presets. */
+    public void setTemplates(List<String> templates) {
+        this.templates = (templates == null || templates.isEmpty()) ? TEMPLATES : templates;
+    }
+
+    public List<String> templates() {
+        return templates;
     }
 
     /** A freshly generated collaborator payload: its interaction id + the domain to embed. */

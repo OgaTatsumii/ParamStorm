@@ -113,7 +113,7 @@ public final class FuzzEngine {
         if (oob != null && !cancelled) {
             RequestMutator mutator = new RequestMutator();
             for (FuzzPoint p : points) {
-                for (String template : OobSession.TEMPLATES) {
+                for (String template : oob.templates()) {
                     if (cancelled) {
                         return;
                     }

@@ -76,6 +76,18 @@ class PayloadStoreTest {
     }
 
     @Test
+    void oobPresetsAreSeparateFromNormalGroups() {
+        PayloadStore store = PayloadStore.withDefaults();
+        assertFalse(store.groupNames().contains("OOB · SSRF"));      // not in normal list
+        assertTrue(store.oobGroupNames().contains("OOB · SSRF"));    // in OOB list
+        assertTrue(store.isOobGroup("OOB · SSRF"));
+        // OOB templates don't leak into normal active payloads
+        assertFalse(store.activePayloads().stream().anyMatch(p -> p.contains("OOBHOST")));
+        // active OOB templates carry the placeholder
+        assertTrue(store.activeOobTemplates().stream().anyMatch(p -> p.contains("OOBHOST")));
+    }
+
+    @Test
     void enablingGroupAddsItsPayloads() {
         PayloadStore store = PayloadStore.withDefaults();
         assertFalse(store.activePayloads().contains("{{7*7}}"));

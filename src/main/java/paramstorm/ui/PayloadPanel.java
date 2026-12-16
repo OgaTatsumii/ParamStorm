@@ -120,11 +120,34 @@ final class PayloadPanel extends JPanel {
             setsBox.add(buildSetCard(name));
             setsBox.add(Box.createVerticalStrut(5));
         }
+        // Separate OOB (Collaborator) section.
+        List<String> oob = store.oobGroupNames();
+        if (!oob.isEmpty()) {
+            setsBox.add(Box.createVerticalStrut(8));
+            setsBox.add(oobSectionHeader());
+            for (String name : oob) {
+                setsBox.add(buildSetCard(name));
+                setsBox.add(Box.createVerticalStrut(5));
+            }
+        }
         setsBox.revalidate();
         setsBox.repaint();
         if (built) {
             onPresetsChanged.run();
         }
+    }
+
+    /** Heading for the OOB section (only effective when Collaborator OOB is enabled in Settings). */
+    private JComponent oobSectionHeader() {
+        JLabel label = new JLabel("OOB PRESET SETS (Collaborator)");
+        label.setFont(label.getFont().deriveFont(Font.BOLD, 11f));
+        label.setForeground(Palette.ACCENT);
+        label.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(1, 0, 0, 0, Palette.BORDER),
+                BorderFactory.createEmptyBorder(8, 2, 4, 2)));
+        label.setToolTipText("Sent only when 'Use Burp Collaborator (OOB)' is on (Settings).");
+        label.setAlignmentX(LEFT_ALIGNMENT);
+        return label;
     }
 
     private JPanel buildSetCard(String name) {
