@@ -7,21 +7,20 @@ import static org.junit.jupiter.api.Assertions.*;
 class PayloadStoreTest {
 
     @Test
-    void defaultActiveSetIsSpecialCharsPlusSqli() {
-        List<String> active = PayloadStore.withDefaults().activePayloads();
-        assertTrue(active.contains("'"));                 // Special chars
-        assertTrue(active.contains("' OR 1=1-- -"));       // SQL Injection
-        assertFalse(active.contains("{{7*7}}"));           // SSTI tắt mặc định
-        assertFalse(active.contains("%00"));               // Null byte tắt mặc định
-    }
-
-    @Test
-    void onlySpecialCharsAndSqlEnabledByDefault() {
+    void allGroupsEnabledByDefault() {
         PayloadStore store = PayloadStore.withDefaults();
-        assertTrue(store.isGroupEnabled("Special chars"));
-        assertTrue(store.isGroupEnabled("SQL Injection"));
-        assertFalse(store.isGroupEnabled("XSS probe"));
-        assertFalse(store.isGroupEnabled("OS/Command Injection"));
+        for (String name : store.groupNames()) {
+            assertTrue(store.isGroupEnabled(name), "normal group off: " + name);
+        }
+        for (String name : store.oobGroupNames()) {
+            assertTrue(store.isGroupEnabled(name), "oob group off: " + name);
+        }
+        // so the active set now spans many groups
+        List<String> active = store.activePayloads();
+        assertTrue(active.contains("'"));            // Special chars
+        assertTrue(active.contains("' OR 1=1-- -"));  // SQL Injection
+        assertTrue(active.contains("{{7*7}}"));       // SSTI now on
+        assertTrue(active.contains("%00"));           // Null byte now on
     }
 
     @Test
@@ -88,12 +87,12 @@ class PayloadStoreTest {
     }
 
     @Test
-    void enablingGroupAddsItsPayloads() {
+    void togglingGroupAddsAndRemovesItsPayloads() {
         PayloadStore store = PayloadStore.withDefaults();
+        store.setGroupEnabled("Code/Template (SSTI)", false);
         assertFalse(store.activePayloads().contains("{{7*7}}"));
 
         store.setGroupEnabled("Code/Template (SSTI)", true);
-
         assertTrue(store.activePayloads().contains("{{7*7}}"));
     }
 }

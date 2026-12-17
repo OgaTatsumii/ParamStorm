@@ -38,8 +38,8 @@ final class PayloadPanel extends JPanel {
         setsBox.setLayout(new BoxLayout(setsBox, BoxLayout.Y_AXIS));
         setsBox.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
 
+        // Headers now live inside the scroll box (rebuildSets) so the OOB section can sit on top.
         JPanel presetsSection = new JPanel(new BorderLayout());
-        presetsSection.add(buildPresetsHeader(), BorderLayout.NORTH);
         presetsSection.add(new JScrollPane(setsBox), BorderLayout.CENTER);
 
         // GridBagLayout với weighty chia tỉ lệ không gian dư cho cả 2 khối; nếu dùng
@@ -103,6 +103,9 @@ final class PayloadPanel extends JPanel {
             for (String name : store.groupNames()) {
                 store.setGroupEnabled(name, enable);
             }
+            for (String name : store.oobGroupNames()) {   // cover OOB presets too
+                store.setGroupEnabled(name, enable);
+            }
             rebuildSets();
             updateTotals();
         });
@@ -116,19 +119,21 @@ final class PayloadPanel extends JPanel {
      */
     private void rebuildSets() {
         setsBox.removeAll();
-        for (String name : store.groupNames()) {
-            setsBox.add(buildSetCard(name));
-            setsBox.add(Box.createVerticalStrut(5));
-        }
-        // Separate OOB (Collaborator) section.
+        // OOB (Collaborator) section on top for quick access.
         List<String> oob = store.oobGroupNames();
         if (!oob.isEmpty()) {
-            setsBox.add(Box.createVerticalStrut(8));
             setsBox.add(oobSectionHeader());
             for (String name : oob) {
                 setsBox.add(buildSetCard(name));
                 setsBox.add(Box.createVerticalStrut(5));
             }
+            setsBox.add(Box.createVerticalStrut(8));
+        }
+        // Normal presets with the Select all / Deselect all header.
+        setsBox.add(buildPresetsHeader());
+        for (String name : store.groupNames()) {
+            setsBox.add(buildSetCard(name));
+            setsBox.add(Box.createVerticalStrut(5));
         }
         setsBox.revalidate();
         setsBox.repaint();
