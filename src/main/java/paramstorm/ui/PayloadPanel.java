@@ -55,8 +55,8 @@ final class PayloadPanel extends JPanel {
         cardHolder.add(normalCard, "normal");
         cardHolder.add(oobCard, "oob");
 
-        JToggleButton normalTab = new JToggleButton("Presets", true);
-        JToggleButton oobTab = new JToggleButton("OOB Presets");
+        JToggleButton normalTab = subTab("Presets", true);
+        JToggleButton oobTab = subTab("OOB Presets", false);
         ButtonGroup tabGroup = new ButtonGroup();
         tabGroup.add(normalTab);
         tabGroup.add(oobTab);
@@ -98,9 +98,23 @@ final class PayloadPanel extends JPanel {
         built = true;
     }
 
-    /** Active sub-tab gets the accent underline. */
+    /** Flat, borderless toggle that reads as a tab (no 3D button chrome). */
+    private JToggleButton subTab(String text, boolean selected) {
+        JToggleButton b = new JToggleButton(text, selected);
+        b.setContentAreaFilled(false);
+        b.setBorderPainted(false);
+        b.setFocusPainted(false);
+        b.setOpaque(false);
+        b.setFont(b.getFont().deriveFont(Font.BOLD, 12f));
+        b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        return b;
+    }
+
+    /** Active sub-tab: accent text + accent underline; inactive: muted, no underline. */
     private void paintSubTabs(JToggleButton active, JToggleButton inactive) {
+        active.setForeground(Palette.ACCENT);
         active.setBorder(BorderFactory.createMatteBorder(0, 0, 2, 0, Palette.ACCENT));
+        inactive.setForeground(Palette.DIM);
         inactive.setBorder(BorderFactory.createEmptyBorder(0, 0, 2, 0));
     }
 
