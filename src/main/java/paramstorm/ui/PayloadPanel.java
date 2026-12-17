@@ -22,7 +22,8 @@ import java.util.function.IntSupplier;
 final class PayloadPanel extends JPanel {
 
     private final PayloadStore store;
-    private final JPanel setsBox = new ScrollFitPanel();
+    private final JPanel setsBox = new ScrollFitPanel();     // normal presets
+    private final JPanel oobBox = new ScrollFitPanel();      // OOB presets
     private final JLabel totalsLabel = new JLabel();
     private final IntSupplier requestCount;
     private final Runnable onPresetsChanged;
@@ -37,10 +38,40 @@ final class PayloadPanel extends JPanel {
 
         setsBox.setLayout(new BoxLayout(setsBox, BoxLayout.Y_AXIS));
         setsBox.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
+        oobBox.setLayout(new BoxLayout(oobBox, BoxLayout.Y_AXIS));
+        oobBox.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
 
-        // Headers now live inside the scroll box (rebuildSets) so the OOB section can sit on top.
+        // Two sub-tabs: "Presets" and "OOB Presets", each with its own enable/disable header.
+        JPanel normalCard = new JPanel(new BorderLayout());
+        normalCard.add(buildCategoryHeader("PRESET SETS", false), BorderLayout.NORTH);
+        normalCard.add(new JScrollPane(setsBox), BorderLayout.CENTER);
+
+        JPanel oobCard = new JPanel(new BorderLayout());
+        oobCard.add(buildCategoryHeader("OOB PRESET SETS", true), BorderLayout.NORTH);
+        oobCard.add(new JScrollPane(oobBox), BorderLayout.CENTER);
+
+        CardLayout cards = new CardLayout();
+        JPanel cardHolder = new JPanel(cards);
+        cardHolder.add(normalCard, "normal");
+        cardHolder.add(oobCard, "oob");
+
+        JToggleButton normalTab = new JToggleButton("Presets", true);
+        JToggleButton oobTab = new JToggleButton("OOB Presets");
+        ButtonGroup tabGroup = new ButtonGroup();
+        tabGroup.add(normalTab);
+        tabGroup.add(oobTab);
+        normalTab.addActionListener(e -> { cards.show(cardHolder, "normal"); paintSubTabs(normalTab, oobTab); });
+        oobTab.addActionListener(e -> { cards.show(cardHolder, "oob"); paintSubTabs(oobTab, normalTab); });
+        paintSubTabs(normalTab, oobTab);
+
+        JPanel tabBar = new JPanel(new GridLayout(1, 2));
+        tabBar.setBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, Palette.BORDER));
+        tabBar.add(normalTab);
+        tabBar.add(oobTab);
+
         JPanel presetsSection = new JPanel(new BorderLayout());
-        presetsSection.add(new JScrollPane(setsBox), BorderLayout.CENTER);
+        presetsSection.add(tabBar, BorderLayout.NORTH);
+        presetsSection.add(cardHolder, BorderLayout.CENTER);
 
         // GridBagLayout với weighty chia tỉ lệ không gian dư cho cả 2 khối; nếu dùng
         // BorderLayout(CENTER=presets, SOUTH=import) thì SOUTH luôn bị ép về preferred-height,
@@ -67,31 +98,33 @@ final class PayloadPanel extends JPanel {
         built = true;
     }
 
-    /** Dòng tiêu đề "PRESET SETS" + nút bật hết tất cả preset cùng lúc. */
-    private JPanel buildPresetsHeader() {
-        JLabel label = new JLabel("PRESET SETS");
+    /** Active sub-tab gets the accent underline. */
+    private void paintSubTabs(JToggleButton active, JToggleButton inactive) {
+        active.setBorder(BorderFactory.createMatteBorder(0, 0, 2, 0, Palette.ACCENT));
+        inactive.setBorder(BorderFactory.createEmptyBorder(0, 0, 2, 0));
+    }
+
+    /** Header row for one category: title + Select all / Deselect all scoped to that category. */
+    private JPanel buildCategoryHeader(String title, boolean oob) {
+        JLabel label = new JLabel(title);
         label.setFont(label.getFont().deriveFont(Font.PLAIN, 11f));
         label.setForeground(Palette.MUTE);
 
-        JButton selectAll = linkButton("Select all", true);
-        JButton deselectAll = linkButton("Deselect all", false);
-
         JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 10, 0));
         actions.setOpaque(false);
-        actions.add(selectAll);
-        actions.add(deselectAll);
+        actions.add(linkButton("Enable all", true, oob));
+        actions.add(linkButton("Disable all", false, oob));
 
         JPanel row = new JPanel(new BorderLayout());
         row.setOpaque(false);
-        row.setBorder(BorderFactory.createEmptyBorder(6, 10, 2, 6));
-        row.setAlignmentX(LEFT_ALIGNMENT);
+        row.setBorder(BorderFactory.createEmptyBorder(6, 10, 4, 6));
         row.add(label, BorderLayout.WEST);
         row.add(actions, BorderLayout.EAST);
         return row;
     }
 
-    /** "Select all" / "Deselect all" link-style button that toggles every preset. */
-    private JButton linkButton(String text, boolean enable) {
+    /** "Enable all" / "Disable all" link toggling every preset in one category (normal or OOB). */
+    private JButton linkButton(String text, boolean enable, boolean oob) {
         JButton b = new JButton(text);
         b.setBorderPainted(false);
         b.setContentAreaFilled(false);
@@ -100,10 +133,7 @@ final class PayloadPanel extends JPanel {
         b.setMargin(new Insets(0, 0, 0, 0));
         b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         b.addActionListener(e -> {
-            for (String name : store.groupNames()) {
-                store.setGroupEnabled(name, enable);
-            }
-            for (String name : store.oobGroupNames()) {   // cover OOB presets too
+            for (String name : (oob ? store.oobGroupNames() : store.groupNames())) {
                 store.setGroupEnabled(name, enable);
             }
             rebuildSets();
@@ -113,46 +143,28 @@ final class PayloadPanel extends JPanel {
     }
 
     /**
-     * Vẽ lại toàn bộ danh sách preset (gọi khi payload trong set thay đổi).
-     * Đây cũng là chỗ duy nhất mọi thay đổi cấu trúc preset đi qua (import / xoá preset /
-     * thêm-xoá payload), nên báo luôn ra ngoài để ô lọc theo preset cập nhật theo.
+     * Vẽ lại danh sách preset của cả 2 tab (gọi khi preset/payload thay đổi).
+     * Đây cũng là chỗ duy nhất mọi thay đổi cấu trúc preset đi qua, nên báo ra ngoài để
+     * ô lọc theo preset cập nhật theo.
      */
     private void rebuildSets() {
         setsBox.removeAll();
-        // OOB (Collaborator) section on top for quick access.
-        List<String> oob = store.oobGroupNames();
-        if (!oob.isEmpty()) {
-            setsBox.add(oobSectionHeader());
-            for (String name : oob) {
-                setsBox.add(buildSetCard(name));
-                setsBox.add(Box.createVerticalStrut(5));
-            }
-            setsBox.add(Box.createVerticalStrut(8));
-        }
-        // Normal presets with the Select all / Deselect all header.
-        setsBox.add(buildPresetsHeader());
         for (String name : store.groupNames()) {
             setsBox.add(buildSetCard(name));
             setsBox.add(Box.createVerticalStrut(5));
         }
+        oobBox.removeAll();
+        for (String name : store.oobGroupNames()) {
+            oobBox.add(buildSetCard(name));
+            oobBox.add(Box.createVerticalStrut(5));
+        }
         setsBox.revalidate();
         setsBox.repaint();
+        oobBox.revalidate();
+        oobBox.repaint();
         if (built) {
             onPresetsChanged.run();
         }
-    }
-
-    /** Heading for the OOB section (only effective when Collaborator OOB is enabled in Settings). */
-    private JComponent oobSectionHeader() {
-        JLabel label = new JLabel("OOB PRESET SETS (Collaborator)");
-        label.setFont(label.getFont().deriveFont(Font.BOLD, 11f));
-        label.setForeground(Palette.ACCENT);
-        label.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createMatteBorder(1, 0, 0, 0, Palette.BORDER),
-                BorderFactory.createEmptyBorder(8, 2, 4, 2)));
-        label.setToolTipText("Sent only when 'Use Burp Collaborator (OOB)' is on (Settings).");
-        label.setAlignmentX(LEFT_ALIGNMENT);
-        return label;
     }
 
     private JPanel buildSetCard(String name) {
