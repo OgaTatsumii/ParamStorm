@@ -1,6 +1,7 @@
 package paramstorm.ui;
 
 import paramstorm.core.PayloadStore;
+import paramstorm.engine.OobSession;
 
 import javax.swing.*;
 import java.awt.*;
@@ -26,6 +27,8 @@ final class PayloadPanel extends JPanel {
     private final JPanel oobBox = new ScrollFitPanel();      // OOB presets
     private final JLabel totalsLabel = new JLabel();
     private final IntSupplier requestCount;
+    /** When set (OOB enabled), OOBHOST is shown as this real collaborator domain in previews. */
+    private String oobDisplayHost;
     private final Runnable onPresetsChanged;
     /** Chặn callback trong lúc dựng panel: lúc đó tab chứa nó còn đang lắp dở. */
     private boolean built;
@@ -96,6 +99,17 @@ final class PayloadPanel extends JPanel {
         rebuildSets();
         updateTotals();
         built = true;
+    }
+
+    /** Show (or hide) a real collaborator domain in OOB payload previews. */
+    void setOobDisplayHost(String host) {
+        this.oobDisplayHost = host;
+        rebuildSets();
+    }
+
+    /** Substitute the OOBHOST placeholder with the real domain for display only. */
+    private String display(String payload) {
+        return oobDisplayHost == null ? payload : payload.replace(OobSession.HOST, oobDisplayHost);
     }
 
     /** Flat, borderless toggle that reads as a tab (no 3D button chrome). */
@@ -296,7 +310,7 @@ final class PayloadPanel extends JPanel {
 
         TruncatingLabel text = new TruncatingLabel();
         text.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 11));
-        text.setFullText(payload);
+        text.setFullText(display(payload));   // show real collaborator domain when OOB is on
 
         JButton delete = new JButton("x");
         delete.setFont(delete.getFont().deriveFont(Font.BOLD, 10f));

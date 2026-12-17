@@ -61,6 +61,11 @@ public final class OobSession {
         return new Generated(p.id().toString(), p.toString());
     }
 
+    /** A representative collaborator domain for display only (not tracked). */
+    public String sampleDomain() {
+        return client.generatePayload().toString();
+    }
+
     /** Remember which result owns a generated collaborator id, to correlate interactions later. */
     public void track(String interactionId, FuzzResult owner) {
         byInteractionId.put(interactionId, owner);

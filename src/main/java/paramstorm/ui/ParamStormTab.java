@@ -108,6 +108,7 @@ public final class ParamStormTab {
 
         requestsPanel.setCounter(this::countFor);
         refreshPresetChoices();
+        oobToggle.addActionListener(e -> onOobToggled());
 
         sendButton.setEnabled(false);
         sendButton.addActionListener(e -> sendManually());
@@ -852,11 +853,8 @@ public final class ParamStormTab {
         }, "paramstorm-markers").start();
     }
 
-    /** Lazily create the Collaborator session when OOB is enabled; null if disabled/unavailable. */
-    private OobSession activeOob() {
-        if (!oobToggle.isSelected()) {
-            return null;
-        }
+    /** Create the Collaborator client once; null (and unticks the toggle) if unavailable. */
+    private OobSession ensureOobSession() {
         if (oobSession == null) {
             try {
                 oobSession = new OobSession(api.collaborator().createClient());
@@ -869,8 +867,29 @@ public final class ParamStormTab {
                 return null;
             }
         }
-        oobSession.setTemplates(payloadStore.activeOobTemplates());   // from the enabled OOB presets
         return oobSession;
+    }
+
+    /** OOB session for a run (null if the toggle is off); refreshes templates from enabled presets. */
+    private OobSession activeOob() {
+        if (!oobToggle.isSelected()) {
+            return null;
+        }
+        OobSession s = ensureOobSession();
+        if (s != null) {
+            s.setTemplates(payloadStore.activeOobTemplates());
+        }
+        return s;
+    }
+
+    /** On toggling OOB on: show a real collaborator domain in the OOB payload previews. */
+    private void onOobToggled() {
+        if (oobToggle.isSelected()) {
+            OobSession s = ensureOobSession();
+            payloadPanel.setOobDisplayHost(s != null ? s.sampleDomain() : null);
+        } else {
+            payloadPanel.setOobDisplayHost(null);
+        }
     }
 
     /** Poll the collaborator for ~60s after a run; mark OOB hits and refresh the table. */
