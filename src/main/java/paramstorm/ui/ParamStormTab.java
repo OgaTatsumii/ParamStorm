@@ -1033,8 +1033,8 @@ public final class ParamStormTab {
         if (skipped == selected.size()) {
             JOptionPane.showMessageDialog(root,
                     "No selected request has a fuzzable param.\n"
-                            + "Supported: query string, form-urlencoded body, multipart, JSON body.\n"
-                            + "Cookie / header support is coming later.",
+                            + "Supported: query string, form-urlencoded body, multipart, JSON body,\n"
+                            + "and common attack headers (Host, Referer, X-Forwarded-*, ...).",
                     "ParamStorm", JOptionPane.WARNING_MESSAGE);
             return;
         }

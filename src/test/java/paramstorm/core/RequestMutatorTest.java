@@ -85,6 +85,42 @@ class RequestMutatorTest {
         assertTrue(out.endsWith("Content-Length: 0\r\n\r\n"));
     }
 
+    // ---- Header manipulation ----
+
+    private RequestParts hdrReq() {
+        return RequestParts.parse("GET /a HTTP/1.1\r\nHost: t.test\r\nX-Forwarded-For: 1.2.3.4\r\n\r\n");
+    }
+
+    @Test
+    void replaceHeaderValue() {
+        FuzzPoint p = new FuzzPoint(ParamLocation.HEADER, "X-Forwarded-For", "1.2.3.4");
+        String out = new RequestMutator().mutate(hdrReq(), p, MutationType.REPLACE, "127.0.0.1");
+        assertTrue(out.contains("X-Forwarded-For: 127.0.0.1"), out);
+        assertTrue(out.contains("Host: t.test"), out);          // other headers untouched
+    }
+
+    @Test
+    void appendHeaderKeepsOriginal() {
+        FuzzPoint p = new FuzzPoint(ParamLocation.HEADER, "Host", "t.test");
+        String out = new RequestMutator().mutate(hdrReq(), p, MutationType.APPEND, ".evil.com");
+        assertTrue(out.contains("Host: t.test.evil.com"), out);
+    }
+
+    @Test
+    void removeHeaderDropsTheLine() {
+        FuzzPoint p = new FuzzPoint(ParamLocation.HEADER, "X-Forwarded-For", "1.2.3.4");
+        String out = new RequestMutator().mutate(hdrReq(), p, MutationType.REMOVE, "");
+        assertFalse(out.contains("X-Forwarded-For"), out);
+        assertTrue(out.contains("Host: t.test"), out);
+    }
+
+    @Test
+    void headerValueInsertedRaw() {
+        FuzzPoint p = new FuzzPoint(ParamLocation.HEADER, "Host", "t.test");
+        String out = new RequestMutator().mutate(hdrReq(), p, MutationType.REPLACE, "a b&c'\"");
+        assertTrue(out.contains("Host: a b&c'\""), out);        // not url-encoded
+    }
+
     // ---- Selection (bôi đen một đoạn để fuzz) ----
 
     private static final String SEL_RAW = "GET /a?id=1 HTTP/1.1\r\nHost: x\r\n\r\n";

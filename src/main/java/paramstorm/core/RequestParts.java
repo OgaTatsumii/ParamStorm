@@ -47,6 +47,10 @@ public final class RequestParts {
         return new RequestParts(newLine, headers, body);
     }
 
+    public RequestParts withHeaders(List<String> newHeaders) {
+        return new RequestParts(requestLine, newHeaders, body);
+    }
+
     /** Đổi body và cập nhật lại header Content-Length cho khớp (nếu request có header đó). */
     public RequestParts withBody(String newBody) {
         int newLength = newBody.getBytes(StandardCharsets.UTF_8).length;

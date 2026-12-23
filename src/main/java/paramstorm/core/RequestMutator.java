@@ -15,9 +15,34 @@ public final class RequestMutator {
             case MULTIPART_FIELD -> mutateMultipart(req, point, type, payload, false);
             case MULTIPART_FILENAME -> mutateMultipart(req, point, type, payload, true);
             case JSON_BODY -> mutateJsonBody(req, point, type, payload);
+            case HEADER -> mutateHeader(req, point, type, payload);
             case SELECTION -> mutateSelection(req, point, type, payload);
             default -> throw new IllegalArgumentException("Chưa hỗ trợ vị trí: " + point.location());
         };
+    }
+
+    /**
+     * Thay/append/xóa value của 1 header (header manipulation). Chèn RAW — không encode,
+     * để payload CRLF thật sự test được header injection.
+     */
+    private String mutateHeader(RequestParts req, FuzzPoint point, MutationType type, String payload) {
+        List<String> rebuilt = new ArrayList<>();
+        boolean done = false;
+        for (String line : req.headers()) {
+            int colon = line.indexOf(':');
+            String name = colon > 0 ? line.substring(0, colon).trim() : line;
+            if (done || !name.equalsIgnoreCase(point.name())) {
+                rebuilt.add(line);
+                continue;
+            }
+            done = true;   // chỉ sửa header trùng tên đầu tiên
+            switch (type) {
+                case REPLACE -> rebuilt.add(name + ": " + payload);
+                case APPEND -> rebuilt.add(name + ": " + point.originalValue() + payload);
+                case REMOVE -> { /* bỏ hẳn header này */ }
+            }
+        }
+        return req.withHeaders(rebuilt).toRaw();
     }
 
     /**
