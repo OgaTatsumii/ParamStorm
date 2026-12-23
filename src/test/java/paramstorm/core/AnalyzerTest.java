@@ -89,6 +89,15 @@ class AnalyzerTest {
     }
 
     @Test
+    void reflectionIgnoresShortSpecialChars() {
+        // these appear in almost every response -> must NOT be treated as reflection
+        assertFalse(Analyzer.isReflected("{\"a\":\"b\"}", "\""));
+        assertFalse(Analyzer.isReflected("{\"a\":1}", "{"));
+        assertFalse(Analyzer.isReflected("<html></html>", "<>"));
+        assertFalse(Analyzer.isReflected("a'b'c", "'"));
+    }
+
+    @Test
     void smallGroupHasNoOutlier() {
         java.util.List<FuzzResult> group = new java.util.ArrayList<>();
         group.add(result(200, 1000, 100));

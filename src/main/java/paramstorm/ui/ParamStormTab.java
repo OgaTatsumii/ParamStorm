@@ -956,6 +956,11 @@ public final class ParamStormTab {
         }
         requestEditor.setRequest(HttpRequest.httpRequest(r.rawRequest()));
         responseEditor.setResponse(HttpResponse.httpResponse(ByteArray.byteArray(r.rawResponse())));
+
+        // Highlight the payload in both editors (Burp highlights search matches) for quick spotting.
+        String needle = r.payload() == null ? "" : r.payload();
+        requestEditor.setSearchExpression(needle);
+        responseEditor.setSearchExpression(needle);
     }
 
     /** Gửi thủ công nội dung đang có trong request editor (đã sửa hoặc chưa), kiểu Repeater. */
