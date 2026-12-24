@@ -901,10 +901,15 @@ public final class ParamStormTab {
                 } catch (InterruptedException e) {
                     return;
                 }
-                List<FuzzResult> hits = oob.poll();
+                List<OobSession.Confirmation> hits = oob.poll();
                 if (!hits.isEmpty()) {
                     api.logging().logToOutput("ParamStorm OOB: " + hits.size()
                             + " Collaborator interaction(s) received!");
+                    for (OobSession.Confirmation c : hits) {
+                        FuzzResult r = c.result();
+                        api.logging().logToOutput("  [" + c.type() + "] param=" + r.point().name()
+                                + "  payload=" + r.payload() + "  via " + c.domain());
+                    }
                     SwingUtilities.invokeLater(() -> {
                         tableModel.refreshFlags();
                         refreshStats();

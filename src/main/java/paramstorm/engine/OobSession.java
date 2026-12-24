@@ -37,6 +37,7 @@ public final class OobSession {
 
     private final CollaboratorClient client;
     private final Map<String, FuzzResult> byInteractionId = new ConcurrentHashMap<>();
+    private final Map<String, String> domainById = new ConcurrentHashMap<>();
     private volatile List<String> templates = TEMPLATES;
 
     public OobSession(CollaboratorClient client) {
@@ -67,21 +68,27 @@ public final class OobSession {
     }
 
     /** Remember which result owns a generated collaborator id, to correlate interactions later. */
-    public void track(String interactionId, FuzzResult owner) {
+    public void track(String interactionId, String domain, FuzzResult owner) {
         byInteractionId.put(interactionId, owner);
+        domainById.put(interactionId, domain);
+    }
+
+    /** A confirmed OOB interaction: the result that triggered it + how it came back (type/domain). */
+    public record Confirmation(FuzzResult result, String type, String domain) {
     }
 
     /**
      * Poll the collaborator server; mark results whose domain received an interaction as OOB
-     * and return the newly confirmed results (so the UI can refresh / alert).
+     * and return the newly confirmed interactions (so the UI can refresh / log details).
      */
-    public List<FuzzResult> poll() {
-        List<FuzzResult> confirmed = new ArrayList<>();
+    public List<Confirmation> poll() {
+        List<Confirmation> confirmed = new ArrayList<>();
         for (Interaction interaction : client.getAllInteractions()) {
-            FuzzResult owner = byInteractionId.get(interaction.id().toString());
+            String id = interaction.id().toString();
+            FuzzResult owner = byInteractionId.get(id);
             if (owner != null && !owner.isOob()) {
                 owner.setOob(true);
-                confirmed.add(owner);
+                confirmed.add(new Confirmation(owner, interaction.type().name(), domainById.get(id)));
             }
         }
         return confirmed;

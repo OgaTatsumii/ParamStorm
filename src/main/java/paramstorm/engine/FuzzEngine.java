@@ -130,7 +130,7 @@ public final class FuzzEngine {
                         return;
                     }
                     FuzzResult r = send(requestKey, raw, service, p, MutationType.REPLACE, payload, label);
-                    oob.track(g.id(), r);
+                    oob.track(g.id(), g.domain(), r);
                     onResult.accept(r);
                 }
             }
