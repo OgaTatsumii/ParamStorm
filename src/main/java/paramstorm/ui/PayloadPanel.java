@@ -32,6 +32,8 @@ final class PayloadPanel extends JPanel {
     private final Runnable onPresetsChanged;
     /** Chặn callback trong lúc dựng panel: lúc đó tab chứa nó còn đang lắp dở. */
     private boolean built;
+    /** True when the "OOB Presets" sub-tab is showing, so Preview reflects OOB payloads. */
+    private boolean oobSubTabActive;
 
     PayloadPanel(PayloadStore store, IntSupplier requestCount, Runnable onPresetsChanged) {
         super(new BorderLayout());
@@ -63,8 +65,16 @@ final class PayloadPanel extends JPanel {
         ButtonGroup tabGroup = new ButtonGroup();
         tabGroup.add(normalTab);
         tabGroup.add(oobTab);
-        normalTab.addActionListener(e -> { cards.show(cardHolder, "normal"); paintSubTabs(normalTab, oobTab); });
-        oobTab.addActionListener(e -> { cards.show(cardHolder, "oob"); paintSubTabs(oobTab, normalTab); });
+        normalTab.addActionListener(e -> {
+            oobSubTabActive = false;
+            cards.show(cardHolder, "normal");
+            paintSubTabs(normalTab, oobTab);
+        });
+        oobTab.addActionListener(e -> {
+            oobSubTabActive = true;
+            cards.show(cardHolder, "oob");
+            paintSubTabs(oobTab, normalTab);
+        });
         paintSubTabs(normalTab, oobTab);
 
         JPanel tabBar = new JPanel(new GridLayout(1, 2));
@@ -445,7 +455,17 @@ final class PayloadPanel extends JPanel {
     }
 
     private void showPreview() {
-        List<String> payloads = activePayloads();
+        // Preview reflects whichever sub-tab is showing: normal payloads, or OOB templates
+        // (with OOBHOST substituted by the real collaborator domain when OOB is on).
+        boolean oob = oobSubTabActive;
+        List<String> payloads = new ArrayList<>();
+        if (oob) {
+            for (String t : store.activeOobTemplates()) {
+                payloads.add(display(t));
+            }
+        } else {
+            payloads.addAll(activePayloads());
+        }
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < payloads.size(); i++) {
             sb.append(String.format("%03d  %s%n", i + 1, payloads.get(i)));
@@ -463,7 +483,9 @@ final class PayloadPanel extends JPanel {
 
         JOptionPane pane = new JOptionPane(scroll, JOptionPane.PLAIN_MESSAGE,
                 JOptionPane.DEFAULT_OPTION, null, new Object[]{copy, "Close"});
-        JDialog dialog = pane.createDialog(this, "Active payload set - " + payloads.size() + " unique");
+        String title = (oob ? "Active OOB payload set - " : "Active payload set - ")
+                + payloads.size() + " unique";
+        JDialog dialog = pane.createDialog(this, title);
         dialog.setResizable(true);
         dialog.setVisible(true);
         dialog.dispose();

