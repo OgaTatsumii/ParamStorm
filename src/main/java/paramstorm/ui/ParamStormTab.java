@@ -68,6 +68,11 @@ public final class ParamStormTab {
     private final JCheckBox oobToggle = new JCheckBox("Use Burp Collaborator (OOB)");
     private OobSession oobSession;
     private final AccentButton settingsButton = new AccentButton("Settings", false);
+    private final AccentButton logButton = new AccentButton("Log", false);
+    private final JTextArea logArea = new JTextArea();
+    private final JPanel logPanel = new JPanel(new BorderLayout());
+    /** Có lỗi mới ghi khi panel Log đang đóng -> đánh dấu nút Log để người dùng để ý. */
+    private boolean logUnseenError;
     private final JLabel rateLabel = new JLabel();
     private volatile long fuzzStartMs;
     private final StatsBar statsBar = new StatsBar();
@@ -154,8 +159,86 @@ public final class ParamStormTab {
 
         root.add(buildToolbar(), BorderLayout.NORTH);
         root.add(mainSplit, BorderLayout.CENTER);
+        root.add(buildLogPanel(), BorderLayout.EAST);
 
         refreshStats();
+        log("ParamStorm ready.");
+    }
+
+    /** Panel Log trượt ra/vào ở mép phải; mặc định ẩn, bật bằng nút "Log" trên toolbar. */
+    private JPanel buildLogPanel() {
+        logArea.setEditable(false);
+        logArea.setLineWrap(true);
+        logArea.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 11));
+
+        JLabel title = new JLabel("Log");
+        title.setFont(title.getFont().deriveFont(Font.BOLD));
+
+        JButton clear = new JButton("Clear");
+        clear.setBorderPainted(false);
+        clear.setContentAreaFilled(false);
+        clear.setForeground(Palette.ACCENT);
+        clear.addActionListener(e -> logArea.setText(""));
+
+        JButton close = new JButton("\u2715");
+        close.setBorderPainted(false);
+        close.setContentAreaFilled(false);
+        close.setToolTipText("Hide log");
+        close.addActionListener(e -> toggleLog(false));
+
+        JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 4, 0));
+        actions.setOpaque(false);
+        actions.add(clear);
+        actions.add(close);
+
+        JPanel header = new JPanel(new BorderLayout());
+        header.setBorder(BorderFactory.createEmptyBorder(4, 8, 4, 4));
+        header.add(title, BorderLayout.WEST);
+        header.add(actions, BorderLayout.EAST);
+
+        logPanel.add(header, BorderLayout.NORTH);
+        logPanel.add(new JScrollPane(logArea), BorderLayout.CENTER);
+        logPanel.setPreferredSize(new Dimension(340, 10));
+        logPanel.setBorder(BorderFactory.createMatteBorder(0, 1, 0, 0, Palette.BORDER));
+        logPanel.setVisible(false);
+        return logPanel;
+    }
+
+    private void toggleLog(boolean show) {
+        logPanel.setVisible(show);
+        if (show) {
+            logUnseenError = false;
+            logButton.setText("Log");
+            logButton.setActive(false);
+        }
+        root.revalidate();
+        root.repaint();
+    }
+
+    /** Ghi 1 dòng log (kèm giờ) vào panel Log và Burp Output. */
+    private void log(String msg) {
+        appendLog(msg, false);
+        api.logging().logToOutput("ParamStorm: " + msg);
+    }
+
+    /** Ghi 1 dòng lỗi; đánh dấu nút Log nếu panel đang đóng. */
+    private void logError(String msg) {
+        appendLog("[ERROR] " + msg, true);
+        api.logging().logToError("ParamStorm: " + msg);
+    }
+
+    private void appendLog(String msg, boolean error) {
+        String stamp = java.time.LocalTime.now().withNano(0).toString();
+        String line = stamp + "  " + msg + "\n";
+        SwingUtilities.invokeLater(() -> {
+            logArea.append(line);
+            logArea.setCaretPosition(logArea.getDocument().getLength());
+            if (error && !logPanel.isVisible()) {
+                logUnseenError = true;
+                logButton.setText("Log (!)");
+                logButton.setActive(true);
+            }
+        });
     }
 
     public Component uiComponent() {
@@ -221,6 +304,10 @@ public final class ParamStormTab {
         settingsButton.setToolTipText("Configure threads & rate limit");
         settingsButton.addActionListener(e -> openSettings());
         bar.add(settingsButton);
+        bar.add(Box.createHorizontalStrut(8));
+        logButton.setToolTipText("Show/hide the activity & error log");
+        logButton.addActionListener(e -> toggleLog(!logPanel.isVisible()));
+        bar.add(logButton);
         bar.add(Box.createHorizontalGlue());
         rateLabel.setToolTipText("Measured throughput while running");
         bar.add(rateLabel);
@@ -923,6 +1010,7 @@ public final class ParamStormTab {
             try {
                 oobSession = new OobSession(api.collaborator().createClient());
             } catch (RuntimeException ex) {
+                logError("Burp Collaborator unavailable: " + ex.getMessage());
                 JOptionPane.showMessageDialog(root,
                         "Burp Collaborator is not available: " + ex.getMessage()
                                 + "\nNeeds Burp Pro with a reachable Collaborator server.",
@@ -967,11 +1055,10 @@ public final class ParamStormTab {
                 }
                 List<OobSession.Confirmation> hits = oob.poll();
                 if (!hits.isEmpty()) {
-                    api.logging().logToOutput("ParamStorm OOB: " + hits.size()
-                            + " Collaborator interaction(s) received!");
+                    log("OOB: " + hits.size() + " Collaborator interaction(s) received!");
                     for (OobSession.Confirmation c : hits) {
                         FuzzResult r = c.result();
-                        api.logging().logToOutput("  [" + c.type() + "] param=" + r.point().name()
+                        log("  [" + c.type() + "] param=" + r.point().name()
                                 + "  payload=" + r.payload() + "  via " + c.domain());
                     }
                     SwingUtilities.invokeLater(() -> {
@@ -1041,6 +1128,7 @@ public final class ParamStormTab {
         try {
             edited = requestEditor.getRequest().withService(currentService);
         } catch (RuntimeException ex) {
+            logError("Invalid request: " + ex.getMessage());
             JOptionPane.showMessageDialog(root, "Invalid request: " + ex.getMessage(),
                     "ParamStorm", JOptionPane.ERROR_MESSAGE);
             return;
@@ -1124,8 +1212,7 @@ public final class ParamStormTab {
             return;
         }
         if (skipped > 0) {
-            api.logging().logToOutput("ParamStorm: skipped " + skipped
-                    + " selected request(s) with no fuzzable param");
+            log("skipped " + skipped + " selected request(s) with no fuzzable param");
         }
 
         startButton.setEnabled(false);
@@ -1133,55 +1220,65 @@ public final class ParamStormTab {
         cancelButton.setEnabled(true);
         progress.setValue(0);
         fuzzStartMs = System.currentTimeMillis();
+        log("Start fuzz: " + selected.size() + " request(s), " + payloads.size()
+                + " payload(s)" + (oob != null ? " + OOB" : ""));
 
         new Thread(() -> {
-            FuzzEngine engine = newEngine();
-            runningEngine = engine;
-            int totalAll = 0;
-            for (RequestsPanel.Entry entry : selected) {
-                HttpRequestResponse rr = loaded.get(entry.key());
-                Set<String> paramFilter = requestsPanel.selectedParamsFor(entry.key());
-                totalAll += FuzzEngine.variantCount(rr.request().toString(), payloads, paramFilter,
-                        manualPointsFor(entry.key()));
-            }
-            int overallTotal = Math.max(totalAll, 1);
-            int[] overallDone = {0};
-
-            for (RequestsPanel.Entry entry : selected) {
-                if (engine.isCancelled()) {
-                    break;
+            boolean cancelled = false;
+            try {
+                FuzzEngine engine = newEngine();
+                runningEngine = engine;
+                int totalAll = 0;
+                for (RequestsPanel.Entry entry : selected) {
+                    HttpRequestResponse rr = loaded.get(entry.key());
+                    Set<String> paramFilter = requestsPanel.selectedParamsFor(entry.key());
+                    totalAll += FuzzEngine.variantCount(rr.request().toString(), payloads, paramFilter,
+                            manualPointsFor(entry.key()));
                 }
-                HttpRequestResponse rr = loaded.get(entry.key());
-                Set<String> paramFilter = requestsPanel.selectedParamsFor(entry.key());
-                engine.run(entry.key(), rr.request().toString(), rr.httpService(), payloads, paramFilter,
-                        manualPointsFor(entry.key()), oob,
-                        result -> SwingUtilities.invokeLater(() -> {
-                            tableModel.add(result);
-                            refreshStats();
-                        }),
-                        (done, total) -> {
-                            int pct = (int) (100.0 * (++overallDone[0]) / overallTotal);
-                            SwingUtilities.invokeLater(() -> progress.setValue(Math.min(pct, 100)));
-                            showLiveRate(overallDone[0]);
-                        });
-                // outlier chỉ chấm xong sau cả nhóm -> vẽ lại cờ
+                int overallTotal = Math.max(totalAll, 1);
+                int[] overallDone = {0};
+
+                for (RequestsPanel.Entry entry : selected) {
+                    if (engine.isCancelled()) {
+                        break;
+                    }
+                    HttpRequestResponse rr = loaded.get(entry.key());
+                    Set<String> paramFilter = requestsPanel.selectedParamsFor(entry.key());
+                    engine.run(entry.key(), rr.request().toString(), rr.httpService(), payloads, paramFilter,
+                            manualPointsFor(entry.key()), oob,
+                            result -> SwingUtilities.invokeLater(() -> {
+                                tableModel.add(result);
+                                refreshStats();
+                            }),
+                            (done, total) -> {
+                                int pct = (int) (100.0 * (++overallDone[0]) / overallTotal);
+                                SwingUtilities.invokeLater(() -> progress.setValue(Math.min(pct, 100)));
+                                showLiveRate(overallDone[0]);
+                            });
+                    // outlier chỉ chấm xong sau cả nhóm -> vẽ lại cờ
+                    SwingUtilities.invokeLater(() -> {
+                        tableModel.refreshFlags();
+                        refreshStats();
+                        requestsPanel.refreshCounts();
+                    });
+                }
+                cancelled = engine.isCancelled();
+                log(cancelled ? "Fuzz cancelled." : "Fuzz finished: " + overallDone[0] + " request(s) sent.");
+            } catch (RuntimeException ex) {
+                logError("Fuzz crashed: " + ex);
+            } finally {
+                runningEngine = null;
+                boolean wasCancelled = cancelled;
                 SwingUtilities.invokeLater(() -> {
-                    tableModel.refreshFlags();
-                    refreshStats();
-                    requestsPanel.refreshCounts();
+                    progress.setValue(wasCancelled ? progress.getValue() : 100);
+                    startButton.setEnabled(true);
+                    startButton.setText("Start Fuzz");
+                    cancelButton.setEnabled(false);
+                    if (oob != null) {
+                        startOobPolling(oob);
+                    }
                 });
             }
-            boolean cancelled = engine.isCancelled();
-            runningEngine = null;
-            SwingUtilities.invokeLater(() -> {
-                progress.setValue(cancelled ? progress.getValue() : 100);
-                startButton.setEnabled(true);
-                startButton.setText("Start Fuzz");
-                cancelButton.setEnabled(false);
-                if (oob != null) {
-                    startOobPolling(oob);
-                }
-            });
         }, "paramstorm-fuzz").start();
     }
 
