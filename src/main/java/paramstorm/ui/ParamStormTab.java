@@ -78,6 +78,7 @@ public final class ParamStormTab {
     private final JLayeredPane layered = new JLayeredPane();
     private Component overlayBase;
     private LogRail logRail;
+    private LogScrim logScrim;
     private static final int LOG_WIDTH = 360;
     private static final int RAIL_WIDTH = 24;
     /** 0 = đóng, 1 = mở hẳn; animate bằng Timer cho mượt. */
@@ -174,9 +175,11 @@ public final class ParamStormTab {
         // JLayeredPane null-layout -> tự set bounds trong relayoutOverlay() mỗi lần resize/animate.
         overlayBase = mainSplit;
         logRail = new LogRail();
+        logScrim = new LogScrim();
         layered.add(mainSplit, JLayeredPane.DEFAULT_LAYER);
+        layered.add(logScrim, Integer.valueOf(50));        // màn xám mờ dưới panel, trên nội dung
         layered.add(buildLogPanel(), JLayeredPane.PALETTE_LAYER);
-        layered.add(logRail, JLayeredPane.MODAL_LAYER);   // rail luôn nổi trên cùng
+        layered.add(logRail, JLayeredPane.MODAL_LAYER);    // rail luôn nổi trên cùng
         layered.addComponentListener(new ComponentAdapter() {
             @Override
             public void componentResized(ComponentEvent e) {
@@ -203,6 +206,10 @@ public final class ParamStormTab {
         }
         int visible = (int) Math.round(LOG_WIDTH * logFraction);
         int panelX = w - visible;                 // mở dần -> mép trái panel đi từ w về w-LOG_WIDTH
+        if (logScrim != null) {
+            logScrim.setBounds(0, 0, w, h);
+            logScrim.setVisible(logFraction > 0.001);
+        }
         logPanel.setBounds(panelX, 0, LOG_WIDTH, h);
         logPanel.setVisible(visible > 0);
         if (logRail != null) {
@@ -274,9 +281,9 @@ public final class ParamStormTab {
 
         logPanel.add(header, BorderLayout.NORTH);
         logPanel.add(new JScrollPane(logArea), BorderLayout.CENTER);
-        // Opaque + viền trái để nó che hẳn nội dung bên dưới khi nổi lên (không trong suốt).
+        // Opaque để che nội dung dưới; viền trái 1px xám nhạt cho mềm (bóng đổ do scrim lo).
         logPanel.setOpaque(true);
-        logPanel.setBorder(BorderFactory.createMatteBorder(0, 1, 0, 0, Palette.ACCENT));
+        logPanel.setBorder(BorderFactory.createMatteBorder(0, 1, 0, 0, Palette.BORDER));
         logPanel.setVisible(false);
         return logPanel;
     }
@@ -1460,6 +1467,48 @@ public final class ParamStormTab {
             }
             g2.dispose();
             super.paintComponent(g);
+        }
+    }
+
+    /**
+     * Màn mờ xám phủ phần nội dung khi panel Log mở: đổ bóng mềm cạnh trái panel cho có chiều sâu,
+     * độ đậm tỉ lệ theo logFraction. Bấm vào vùng mờ -> đóng panel.
+     */
+    private final class LogScrim extends JComponent {
+
+        LogScrim() {
+            addMouseListener(new MouseAdapter() {
+                @Override public void mouseClicked(MouseEvent e) {
+                    if (logTarget > 0.5) {
+                        toggleLog();
+                    }
+                }
+            });
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            double f = Math.max(0, Math.min(1, logFraction));
+            if (f <= 0) {
+                return;
+            }
+            Graphics2D g2 = (Graphics2D) g.create();
+            int w = getWidth();
+            int h = getHeight();
+
+            // Lớp mờ nhẹ toàn vùng (xám ~27% khi mở hẳn).
+            g2.setColor(new Color(30, 30, 30, (int) (70 * f)));
+            g2.fillRect(0, 0, w, h);
+
+            // Bóng đổ mềm sát mép trái panel -> tạo chiều sâu, không còn đường viền thô.
+            int panelX = w - (int) Math.round(LOG_WIDTH * f);
+            int sw = 18;
+            int x0 = Math.max(0, panelX - sw);
+            g2.setPaint(new GradientPaint(
+                    x0, 0, new Color(0, 0, 0, 0),
+                    panelX, 0, new Color(0, 0, 0, (int) (55 * f))));
+            g2.fillRect(x0, 0, panelX - x0, h);
+            g2.dispose();
         }
     }
 
