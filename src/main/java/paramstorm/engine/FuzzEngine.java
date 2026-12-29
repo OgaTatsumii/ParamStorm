@@ -137,6 +137,74 @@ public final class FuzzEngine {
         }
     }
 
+    /** Một param cần bơm thử: tên + giá trị probe (giá trị mẫu đã thấy, hoặc canary). */
+    public record Probe(String name, String value) { }
+
+    /**
+     * Mass-assignment pass: bơm THÊM từng param trong {@code probes} vào request (vị trí tự đoán),
+     * bắn, so với baseline và chạy outlier để nổi bật param nào làm server phản ứng khác đi —
+     * dấu hiệu server âm thầm nhận param lạ.
+     */
+    public void runInjection(String requestKey, String rawBaseline, HttpService service,
+                             List<Probe> probes, Consumer<FuzzResult> onResult, ProgressListener onProgress) {
+        if (cancelled) {
+            return;
+        }
+        RequestParts req = RequestParts.parse(rawBaseline);
+        ParamInjector injector = new ParamInjector();
+        ParamInjector.Target target = injector.detect(req);
+        Analyzer analyzer = new Analyzer();
+        String label = req.requestLine();
+
+        FuzzResult baseline = send(requestKey, rawBaseline, service, null, null, "", label);
+
+        pool = Executors.newFixedThreadPool(threads);
+        List<Future<FuzzResult>> futures = new ArrayList<>();
+        for (Probe probe : probes) {
+            if (cancelled) {
+                break;
+            }
+            FuzzPoint point = new FuzzPoint(locationOf(target), probe.name(), probe.value());
+            String raw = injector.inject(req, probe.name(), probe.value(), target);
+            futures.add(pool.submit(() -> {
+                long wait = pacer.waitMillis(System.currentTimeMillis());
+                if (wait > 0) {
+                    Thread.sleep(wait);
+                }
+                return send(requestKey, raw, service, point, MutationType.REPLACE, probe.value(), label);
+            }));
+        }
+        pool.shutdown();
+
+        List<FuzzResult> group = new ArrayList<>();
+        int done = 0;
+        for (Future<FuzzResult> f : futures) {
+            if (cancelled) {
+                f.cancel(true);
+                continue;
+            }
+            try {
+                FuzzResult r = f.get();
+                analyzer.markBaselineDiff(baseline, r);
+                group.add(r);
+                onResult.accept(r);
+            } catch (InterruptedException | ExecutionException | CancellationException e) {
+                api.logging().logToError("Inject failed: " + e.getMessage());
+            }
+            onProgress.onProgress(++done, futures.size());
+        }
+        analyzer.detectOutliers(group);
+    }
+
+    /** Ánh xạ vị trí bơm -> ParamLocation để hiển thị cột Param cho đúng dạng. */
+    private static ParamLocation locationOf(ParamInjector.Target target) {
+        return switch (target) {
+            case JSON -> ParamLocation.JSON_BODY;
+            case FORM -> ParamLocation.FORM_BODY;
+            case QUERY -> ParamLocation.QUERY;
+        };
+    }
+
     /** Số variant sẽ bắn cho một request với tập payload + param filter cho trước (để tính tiến độ). */
     public static int variantCount(String rawBaseline, List<String> payloads,
                                    Set<String> paramFilter, List<FuzzPoint> manualPoints) {
