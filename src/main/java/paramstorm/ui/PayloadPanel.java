@@ -95,12 +95,11 @@ final class PayloadPanel extends JPanel {
 
         gbc.gridy = 0;
         gbc.fill = GridBagConstraints.BOTH;
-        gbc.weighty = 1.0;
+        gbc.weighty = 0.7;
         content.add(presetsSection, gbc);
 
         gbc.gridy = 1;
-        gbc.fill = GridBagConstraints.HORIZONTAL;
-        gbc.weighty = 0.0;
+        gbc.weighty = 0.3;
         content.add(buildImportSection(), gbc);
 
         add(content, BorderLayout.CENTER);
