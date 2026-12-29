@@ -74,6 +74,9 @@ public final class ParamStormTab {
     private final JLabel countLabel = new JLabel();
     private final JButton requestChip = new JButton();
     private final JComboBox<String> statusCombo = new JComboBox<>(new String[]{"All", "2xx", "3xx", "4xx", "5xx"});
+    private final JComboBox<String> flagCombo =
+            new JComboBox<>(new String[]{"All flags", "HIT", "OUTLIER", "XSS?", "OOB", "ERROR", "None"});
+    private final JCheckBox uniqueLengthToggle = new JCheckBox("Unique length");
     private final JComboBox<String> presetCombo = new JComboBox<>();
     /** Bật khi đang nạp lại item cho presetCombo, để bỏ qua ActionEvent do chính việc nạp sinh ra. */
     private boolean syncingPresets;
@@ -290,6 +293,19 @@ public final class ParamStormTab {
             applyFilter();
         });
 
+        flagCombo.setToolTipText("Show only results with this flag");
+        flagCombo.setMaximumSize(new Dimension(110, 24));
+        flagCombo.addActionListener(e -> {
+            filter.flag = flagFor(String.valueOf(flagCombo.getSelectedItem()));
+            applyFilter();
+        });
+
+        uniqueLengthToggle.setToolTipText("Collapse duplicates: keep one result per distinct response length");
+        uniqueLengthToggle.addActionListener(e -> {
+            filter.uniqueLength = uniqueLengthToggle.isSelected();
+            applyFilter();
+        });
+
         presetCombo.setToolTipText("Show only results whose payload belongs to this preset set");
         presetCombo.setMaximumSize(new Dimension(180, 24));
         presetCombo.setPreferredSize(new Dimension(180, 24));
@@ -323,11 +339,17 @@ public final class ParamStormTab {
         bar.add(Box.createHorizontalStrut(6));
         bar.add(statusCombo);
         bar.add(Box.createHorizontalStrut(8));
+        bar.add(new JLabel("Flag:"));
+        bar.add(Box.createHorizontalStrut(6));
+        bar.add(flagCombo);
+        bar.add(Box.createHorizontalStrut(8));
         bar.add(new JLabel("Preset:"));
         bar.add(Box.createHorizontalStrut(6));
         bar.add(presetCombo);
         bar.add(Box.createHorizontalStrut(8));
         bar.add(searchField);
+        bar.add(Box.createHorizontalStrut(8));
+        bar.add(uniqueLengthToggle);
         bar.add(Box.createHorizontalGlue());
         bar.add(countLabel);
         return bar;
@@ -336,6 +358,14 @@ public final class ParamStormTab {
     private JTable buildTable() {
         table.setRowSorter(sorter);
         configureSorting();
+
+        // "Unique length" dùng set dựng mới mỗi lần lọc; khi có row mới (streaming) hay cờ được
+        // chấm lại, dựng lại filter (sau khi sorter xử lý xong) để set không bị "đầy" từ lần trước.
+        tableModel.addTableModelListener(e -> {
+            if (filter.uniqueLength) {
+                SwingUtilities.invokeLater(this::applyFilter);
+            }
+        });
         table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         table.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
         table.setRowHeight(Math.max(table.getRowHeight(), 24));
@@ -449,6 +479,19 @@ public final class ParamStormTab {
     private String selectedPreset() {
         Object selected = presetCombo.getSelectedItem();
         return selected == null ? ALL_PRESETS : String.valueOf(selected);
+    }
+
+    /** Nhãn trong ô Flag -> Flag enum; "All flags" (hoặc không khớp) -> null = không lọc. */
+    private static Flag flagFor(String label) {
+        return switch (label) {
+            case "HIT" -> Flag.HIT;
+            case "OUTLIER" -> Flag.OUTLIER;
+            case "XSS?" -> Flag.REFLECTED;
+            case "OOB" -> Flag.OOB;
+            case "ERROR" -> Flag.ERROR;
+            case "None" -> Flag.NONE;
+            default -> null;
+        };
     }
 
     /**
@@ -1316,13 +1359,15 @@ public final class ParamStormTab {
         }
     }
 
-    /** Trạng thái lọc; 5 chiều kết hợp bằng AND. */
+    /** Trạng thái lọc; các chiều kết hợp bằng AND. */
     private final class FilterState {
         String requestKey;
         String statusClass = "all";
         String preset = ALL_PRESETS;
         String query = "";
         boolean onlyFlagged;
+        Flag flag;                 // null = mọi flag
+        boolean uniqueLength;      // true = chỉ giữ 1 row cho mỗi Length khác nhau
 
         RowFilter<ResultsTableModel, Integer> toRowFilter() {
             List<RowFilter<ResultsTableModel, Integer>> active = new ArrayList<>();
@@ -1394,6 +1439,27 @@ public final class ParamStormTab {
                     public boolean include(Entry<? extends ResultsTableModel, ? extends Integer> entry) {
                         Object value = entry.getValue(ResultsTableModel.COL_FLAG);
                         return value instanceof Flag f && f != Flag.NONE;
+                    }
+                });
+            }
+            if (flag != null) {
+                Flag wanted = flag;
+                active.add(new RowFilter<>() {
+                    @Override
+                    public boolean include(Entry<? extends ResultsTableModel, ? extends Integer> entry) {
+                        return entry.getValue(ResultsTableModel.COL_FLAG) == wanted;
+                    }
+                });
+            }
+            // "Unique length" đặt CUỐI: andFilter short-circuit nên nó chỉ nhìn các row đã qua mọi
+            // filter trên, và chỉ giữ row đầu tiên cho mỗi Length (set dựng mới mỗi lần lọc).
+            if (uniqueLength) {
+                Set<Integer> seen = new HashSet<>();
+                active.add(new RowFilter<>() {
+                    @Override
+                    public boolean include(Entry<? extends ResultsTableModel, ? extends Integer> entry) {
+                        Object len = entry.getValue(ResultsTableModel.COL_LENGTH);
+                        return seen.add(len instanceof Integer i ? i : -1);
                     }
                 });
             }

@@ -86,21 +86,21 @@ final class PayloadPanel extends JPanel {
         presetsSection.add(tabBar, BorderLayout.NORTH);
         presetsSection.add(cardHolder, BorderLayout.CENTER);
 
-        // GridBagLayout với weighty chia tỉ lệ không gian dư cho cả 2 khối; nếu dùng
-        // BorderLayout(CENTER=presets, SOUTH=import) thì SOUTH luôn bị ép về preferred-height,
-        // toàn bộ chỗ trống dư ra dồn hết cho presets -> khối Upload lúc nào cũng nhỏ xíu.
+        // Presets lấy hết chỗ trống (weighty 1), khối Upload hugs preferred-height ở dưới cùng
+        // (weighty 0) -> ô Upload gọn, danh sách preset cao thoáng.
         JPanel content = new JPanel(new GridBagLayout());
         GridBagConstraints gbc = new GridBagConstraints();
         gbc.gridx = 0;
-        gbc.fill = GridBagConstraints.BOTH;
         gbc.weightx = 1;
 
         gbc.gridy = 0;
-        gbc.weighty = 0.6;
+        gbc.fill = GridBagConstraints.BOTH;
+        gbc.weighty = 1.0;
         content.add(presetsSection, gbc);
 
         gbc.gridy = 1;
-        gbc.weighty = 0.4;
+        gbc.fill = GridBagConstraints.HORIZONTAL;
+        gbc.weighty = 0.0;
         content.add(buildImportSection(), gbc);
 
         add(content, BorderLayout.CENTER);
@@ -529,7 +529,7 @@ final class PayloadPanel extends JPanel {
             setFocusPainted(false);
             setOpaque(false);
             setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-            setBorder(BorderFactory.createEmptyBorder(20, 8, 20, 8));
+            setBorder(BorderFactory.createEmptyBorder(10, 8, 10, 8));
         }
 
         @Override
