@@ -34,6 +34,8 @@ import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
 import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -70,14 +72,19 @@ public final class ParamStormTab {
     private final JCheckBox oobToggle = new JCheckBox("Use Burp Collaborator (OOB)");
     private OobSession oobSession;
     private final AccentButton settingsButton = new AccentButton("Settings", false);
-    private final AccentButton logButton = new AccentButton("Log", false);
     private final JTextArea logArea = new JTextArea();
     private final JPanel logPanel = new JPanel(new BorderLayout());
-    /** Lớp phủ: nội dung chính nằm dưới, panel Log nổi đè lên trên (không đẩy co layout). */
+    /** Lớp phủ: nội dung chính nằm dưới, panel Log + rail nổi đè lên trên (không đẩy co layout). */
     private final JLayeredPane layered = new JLayeredPane();
     private Component overlayBase;
+    private LogRail logRail;
     private static final int LOG_WIDTH = 360;
-    /** Có lỗi mới ghi khi panel Log đang đóng -> đánh dấu nút Log để người dùng để ý. */
+    private static final int RAIL_WIDTH = 24;
+    /** 0 = đóng, 1 = mở hẳn; animate bằng Timer cho mượt. */
+    private double logFraction;
+    private double logTarget;
+    private Timer logTimer;
+    /** Có lỗi mới ghi khi panel Log đang đóng -> chấm đỏ trên rail cho người dùng để ý. */
     private boolean logUnseenError;
     private final JLabel rateLabel = new JLabel();
     private volatile long fuzzStartMs;
@@ -163,11 +170,13 @@ public final class ParamStormTab {
         mainSplit.setDividerLocation(SIDEBAR_WIDTH);
         mainSplit.setResizeWeight(0);
 
-        // Lớp phủ: mainSplit ở lớp dưới (full), panel Log ở lớp trên (nổi đè, chỉ hiện khi bật).
-        // Dùng JLayeredPane null-layout: tự set bounds trong relayoutOverlay() mỗi lần resize/toggle.
+        // Lớp phủ: mainSplit ở lớp dưới (full); panel Log + rail ở lớp trên (nổi đè, không đẩy layout).
+        // JLayeredPane null-layout -> tự set bounds trong relayoutOverlay() mỗi lần resize/animate.
         overlayBase = mainSplit;
+        logRail = new LogRail();
         layered.add(mainSplit, JLayeredPane.DEFAULT_LAYER);
         layered.add(buildLogPanel(), JLayeredPane.PALETTE_LAYER);
+        layered.add(logRail, JLayeredPane.MODAL_LAYER);   // rail luôn nổi trên cùng
         layered.addComponentListener(new ComponentAdapter() {
             @Override
             public void componentResized(ComponentEvent e) {
@@ -182,37 +191,74 @@ public final class ParamStormTab {
         log("ParamStorm ready.");
     }
 
-    /** Căn lại lớp phủ: nội dung chính phủ full, panel Log bám mép phải, cao hết khung. */
+    /**
+     * Căn lại lớp phủ theo logFraction (0=đóng, 1=mở): panel Log trượt từ phải vào, rail là cái
+     * tay cầm bám mép trái của panel (đóng -> rail nằm sát mép phải khung).
+     */
     private void relayoutOverlay() {
         int w = layered.getWidth();
         int h = layered.getHeight();
         if (overlayBase != null) {
             overlayBase.setBounds(0, 0, w, h);
         }
-        int lw = Math.min(LOG_WIDTH, w);
-        logPanel.setBounds(w - lw, 0, lw, h);
+        int visible = (int) Math.round(LOG_WIDTH * logFraction);
+        int panelX = w - visible;                 // mở dần -> mép trái panel đi từ w về w-LOG_WIDTH
+        logPanel.setBounds(panelX, 0, LOG_WIDTH, h);
+        logPanel.setVisible(visible > 0);
+        if (logRail != null) {
+            int tabH = Math.min(96, h);           // rail là cái tay cầm nhỏ, canh giữa theo chiều dọc
+            logRail.setBounds(panelX - RAIL_WIDTH, (h - tabH) / 2, RAIL_WIDTH, tabH);
+        }
     }
 
-    /** Panel Log trượt ra/vào ở mép phải; mặc định ẩn, bật bằng nút "Log" trên toolbar. */
+    /** Mở/đóng panel Log với animation trượt mượt. */
+    private void toggleLog() {
+        logTarget = (logTarget < 0.5) ? 1.0 : 0.0;
+        if (logTarget > 0.5) {
+            logUnseenError = false;
+        }
+        if (logTimer == null) {
+            logTimer = new Timer(15, e -> {
+                double diff = logTarget - logFraction;
+                if (Math.abs(diff) < 0.012) {
+                    logFraction = logTarget;
+                    logTimer.stop();
+                } else {
+                    logFraction += diff * 0.28;   // ease-out
+                }
+                relayoutOverlay();
+                layered.repaint();
+            });
+        }
+        if (!logTimer.isRunning()) {
+            logTimer.start();
+        }
+    }
+
+    /** Panel Log nổi đè bên phải; trượt ra/vào bằng rail (tay cầm) ở mép trái của nó. */
     private JPanel buildLogPanel() {
         logArea.setEditable(false);
         logArea.setLineWrap(true);
         logArea.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 11));
+        logArea.setBorder(BorderFactory.createEmptyBorder(6, 8, 6, 8));
 
-        JLabel title = new JLabel("Log");
+        JLabel title = new JLabel("Activity log");
         title.setFont(title.getFont().deriveFont(Font.BOLD));
+        title.setForeground(Palette.ACCENT);
 
         JButton clear = new JButton("Clear");
         clear.setBorderPainted(false);
         clear.setContentAreaFilled(false);
         clear.setForeground(Palette.ACCENT);
+        clear.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         clear.addActionListener(e -> logArea.setText(""));
 
         JButton close = new JButton("\u2715");
         close.setBorderPainted(false);
         close.setContentAreaFilled(false);
         close.setToolTipText("Hide log");
-        close.addActionListener(e -> toggleLog(false));
+        close.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        close.addActionListener(e -> toggleLog());
 
         JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 4, 0));
         actions.setOpaque(false);
@@ -220,7 +266,9 @@ public final class ParamStormTab {
         actions.add(close);
 
         JPanel header = new JPanel(new BorderLayout());
-        header.setBorder(BorderFactory.createEmptyBorder(4, 8, 4, 4));
+        header.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(0, 0, 1, 0, Palette.BORDER),
+                BorderFactory.createEmptyBorder(5, 10, 5, 4)));
         header.add(title, BorderLayout.WEST);
         header.add(actions, BorderLayout.EAST);
 
@@ -228,22 +276,9 @@ public final class ParamStormTab {
         logPanel.add(new JScrollPane(logArea), BorderLayout.CENTER);
         // Opaque + viền trái để nó che hẳn nội dung bên dưới khi nổi lên (không trong suốt).
         logPanel.setOpaque(true);
-        logPanel.setBorder(BorderFactory.createMatteBorder(0, 1, 0, 0, Palette.BORDER));
+        logPanel.setBorder(BorderFactory.createMatteBorder(0, 1, 0, 0, Palette.ACCENT));
         logPanel.setVisible(false);
         return logPanel;
-    }
-
-    private void toggleLog(boolean show) {
-        logPanel.setVisible(show);
-        if (show) {
-            logUnseenError = false;
-            logButton.setText("Log");
-            logButton.setActive(false);
-            logPanel.getParent().setComponentZOrder(logPanel, 0);   // đảm bảo nổi trên cùng
-        }
-        relayoutOverlay();
-        layered.revalidate();
-        layered.repaint();
     }
 
     /** Ghi 1 dòng log (kèm giờ) vào panel Log và Burp Output. */
@@ -252,7 +287,7 @@ public final class ParamStormTab {
         api.logging().logToOutput("ParamStorm: " + msg);
     }
 
-    /** Ghi 1 dòng lỗi; đánh dấu nút Log nếu panel đang đóng. */
+    /** Ghi 1 dòng lỗi; chấm đỏ trên rail nếu panel đang đóng. */
     private void logError(String msg) {
         appendLog("[ERROR] " + msg, true);
         api.logging().logToError("ParamStorm: " + msg);
@@ -264,10 +299,11 @@ public final class ParamStormTab {
         SwingUtilities.invokeLater(() -> {
             logArea.append(line);
             logArea.setCaretPosition(logArea.getDocument().getLength());
-            if (error && !logPanel.isVisible()) {
+            if (error && logTarget < 0.5) {
                 logUnseenError = true;
-                logButton.setText("Log (!)");
-                logButton.setActive(true);
+                if (logRail != null) {
+                    logRail.repaint();
+                }
             }
         });
     }
@@ -335,10 +371,6 @@ public final class ParamStormTab {
         settingsButton.setToolTipText("Configure threads & rate limit");
         settingsButton.addActionListener(e -> openSettings());
         bar.add(settingsButton);
-        bar.add(Box.createHorizontalStrut(8));
-        logButton.setToolTipText("Show/hide the activity & error log");
-        logButton.addActionListener(e -> toggleLog(!logPanel.isVisible()));
-        bar.add(logButton);
         bar.add(Box.createHorizontalGlue());
         rateLabel.setToolTipText("Measured throughput while running");
         bar.add(rateLabel);
@@ -1428,6 +1460,68 @@ public final class ParamStormTab {
             }
             g2.dispose();
             super.paintComponent(g);
+        }
+    }
+
+    /**
+     * Thanh rail nhỏ ở mép phải, canh giữa dọc — cái "tay cầm" của panel Log: vẽ icon log (3 gạch)
+     * + mũi tên chỉ hướng, chấm đỏ khi có lỗi chưa xem. Bấm để trượt panel ra/vào.
+     */
+    private final class LogRail extends JComponent {
+
+        private boolean hover;
+
+        LogRail() {
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            setToolTipText("Activity log");
+            addMouseListener(new MouseAdapter() {
+                @Override public void mouseEntered(MouseEvent e) { hover = true; repaint(); }
+                @Override public void mouseExited(MouseEvent e) { hover = false; repaint(); }
+                @Override public void mouseClicked(MouseEvent e) { toggleLog(); }
+            });
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            int w = getWidth();
+            int h = getHeight();
+
+            // Nền bo góc trái (vẽ rộng hơn width để góc phải bị cắt -> chỉ còn bo trái).
+            Color bg = hover ? Palette.ACCENT : Palette.ACCENT_SOFT;
+            g2.setColor(bg);
+            g2.fillRoundRect(0, 0, w + 14, h - 1, 14, 14);
+
+            boolean open = logTarget > 0.5;
+            Color fg = hover ? Color.WHITE : Palette.ACCENT;
+            int cx = w / 2;
+            int cy = h / 2;
+
+            // Icon log: 3 gạch ngang (giống list/log).
+            g2.setColor(fg);
+            g2.setStroke(new BasicStroke(2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            for (int i = -1; i <= 1; i++) {
+                int y = cy - 12 + i * 5;
+                g2.drawLine(cx - 5, y, cx + 5, y);
+            }
+
+            // Mũi tên chỉ hướng: đóng -> '<' (kéo ra), mở -> '>' (đẩy vào).
+            int ay = cy + 12;
+            if (open) {
+                g2.drawLine(cx - 3, ay - 5, cx + 3, ay);
+                g2.drawLine(cx + 3, ay, cx - 3, ay + 5);
+            } else {
+                g2.drawLine(cx + 3, ay - 5, cx - 3, ay);
+                g2.drawLine(cx - 3, ay, cx + 3, ay + 5);
+            }
+
+            // Chấm đỏ khi có lỗi mới mà panel đang đóng.
+            if (logUnseenError && !open) {
+                g2.setColor(Palette.ERR_TEXT);
+                g2.fillOval(cx + 2, cy - 24, 7, 7);
+            }
+            g2.dispose();
         }
     }
 
