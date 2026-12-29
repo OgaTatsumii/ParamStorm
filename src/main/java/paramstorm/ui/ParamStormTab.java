@@ -1051,7 +1051,23 @@ public final class ParamStormTab {
 
         List<RequestsPanel.Entry> selected = requestsPanel.includedEntries();
         List<String> payloads = payloadPanel.activePayloads();
-        if (selected.isEmpty() || payloads.isEmpty()) {
+        OobSession oob = activeOob();   // null unless Collaborator OOB is enabled
+
+        // Báo rõ lý do thay vì im lặng không chạy.
+        if (selected.isEmpty()) {
+            JOptionPane.showMessageDialog(root,
+                    "No request to fuzz.\n"
+                            + "Right-click a request > Extensions > Send to ParamStorm, then tick it\n"
+                            + "in the Requests tab (and leave the checkbox on).",
+                    "ParamStorm", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        if (payloads.isEmpty() && oob == null) {
+            JOptionPane.showMessageDialog(root,
+                    "No payloads to send.\n"
+                            + "Enable at least one preset in the Payloads tab,\n"
+                            + "or turn on Burp Collaborator OOB testing in Settings.",
+                    "ParamStorm", JOptionPane.WARNING_MESSAGE);
             return;
         }
         // Request không bóc được param nào (query/form-body/multipart/JSON) thì bỏ qua — báo trước cho rõ.
@@ -1068,8 +1084,6 @@ public final class ParamStormTab {
             api.logging().logToOutput("ParamStorm: skipped " + skipped
                     + " selected request(s) with no fuzzable param");
         }
-
-        OobSession oob = activeOob();   // null unless Collaborator OOB is enabled
 
         startButton.setEnabled(false);
         startButton.setText("Fuzzing...");
