@@ -39,6 +39,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /** Tab chính của ParamStorm: toolbar + sidebar + bảng kết quả + editor request/response. */
 public final class ParamStormTab {
@@ -451,6 +452,22 @@ public final class ParamStormTab {
     }
 
     /**
+     * Biến một OOB template (chứa OOBHOST) thành regex khớp payload thật đã thay OOBHOST bằng
+     * domain collaborator bất kỳ: mỗi đoạn tĩnh được quote, chỗ OOBHOST thành ".+".
+     */
+    private static Pattern oobTemplatePattern(String template) {
+        String[] parts = template.split(Pattern.quote(OobSession.HOST), -1);
+        StringBuilder regex = new StringBuilder();
+        for (int i = 0; i < parts.length; i++) {
+            if (i > 0) {
+                regex.append(".+");
+            }
+            regex.append(Pattern.quote(parts[i]));
+        }
+        return Pattern.compile(regex.toString(), Pattern.DOTALL);
+    }
+
+    /**
      * Nạp lại danh sách preset cho ô lọc theo PayloadStore. Gọi lúc dựng tab và mỗi khi sidebar
      * đổi preset (import file, xoá preset, thêm/xoá payload) — preset đang lọc mà bị xoá thì
      * quay về "All presets"; đổi payload bên trong preset thì luật lọc được dựng lại cho khớp.
@@ -458,12 +475,16 @@ public final class ParamStormTab {
     private void refreshPresetChoices() {
         String previous = filter.preset;
         List<String> names = payloadStore.groupNames();
+        List<String> oob = payloadStore.oobGroupNames();
+        List<String> all = new ArrayList<>(names);
+        all.addAll(oob);
 
         syncingPresets = true;
         presetCombo.removeAllItems();
         presetCombo.addItem(ALL_PRESETS);
         names.forEach(presetCombo::addItem);
-        presetCombo.setSelectedItem(names.contains(previous) ? previous : ALL_PRESETS);
+        oob.forEach(presetCombo::addItem);
+        presetCombo.setSelectedItem(all.contains(previous) ? previous : ALL_PRESETS);
         syncingPresets = false;
 
         filter.preset = selectedPreset();
@@ -1314,13 +1335,34 @@ public final class ParamStormTab {
                 // (vd "'" có ở cả Special chars, SQLi, XPath) thì hiện ở cả mấy preset đó — bắn thì
                 // nó đã bị gộp làm một request rồi, không truy ngược được nó đến từ preset nào.
                 // Dòng REMOVE (payload "(remove)") không thuộc preset nào nên sẽ bị ẩn.
-                Set<String> members = new HashSet<>(payloadStore.payloadsOf(preset));
-                active.add(new RowFilter<>() {
-                    @Override
-                    public boolean include(Entry<? extends ResultsTableModel, ? extends Integer> entry) {
-                        return members.contains(entry.getStringValue(ResultsTableModel.COL_PAYLOAD));
+                if (payloadStore.isOobGroup(preset)) {
+                    // OOB: payload thật đã thay OOBHOST bằng domain collaborator ngẫu nhiên, nên so
+                    // khớp theo mẫu — biến mỗi template thành regex (OOBHOST -> .+) rồi đối chiếu.
+                    List<Pattern> patterns = new ArrayList<>();
+                    for (String template : payloadStore.payloadsOf(preset)) {
+                        patterns.add(oobTemplatePattern(template));
                     }
-                });
+                    active.add(new RowFilter<>() {
+                        @Override
+                        public boolean include(Entry<? extends ResultsTableModel, ? extends Integer> entry) {
+                            String payload = entry.getStringValue(ResultsTableModel.COL_PAYLOAD);
+                            for (Pattern p : patterns) {
+                                if (p.matcher(payload).matches()) {
+                                    return true;
+                                }
+                            }
+                            return false;
+                        }
+                    });
+                } else {
+                    Set<String> members = new HashSet<>(payloadStore.payloadsOf(preset));
+                    active.add(new RowFilter<>() {
+                        @Override
+                        public boolean include(Entry<? extends ResultsTableModel, ? extends Integer> entry) {
+                            return members.contains(entry.getStringValue(ResultsTableModel.COL_PAYLOAD));
+                        }
+                    });
+                }
             }
             if (!query.isEmpty()) {
                 String needle = query.toLowerCase();
