@@ -30,6 +30,8 @@ import javax.swing.table.TableColumn;
 import javax.swing.table.TableRowSorter;
 import java.awt.*;
 import java.awt.event.ActionEvent;
+import java.awt.event.ComponentAdapter;
+import java.awt.event.ComponentEvent;
 import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
 import java.util.ArrayList;
@@ -71,6 +73,10 @@ public final class ParamStormTab {
     private final AccentButton logButton = new AccentButton("Log", false);
     private final JTextArea logArea = new JTextArea();
     private final JPanel logPanel = new JPanel(new BorderLayout());
+    /** Lớp phủ: nội dung chính nằm dưới, panel Log nổi đè lên trên (không đẩy co layout). */
+    private final JLayeredPane layered = new JLayeredPane();
+    private Component overlayBase;
+    private static final int LOG_WIDTH = 360;
     /** Có lỗi mới ghi khi panel Log đang đóng -> đánh dấu nút Log để người dùng để ý. */
     private boolean logUnseenError;
     private final JLabel rateLabel = new JLabel();
@@ -157,12 +163,34 @@ public final class ParamStormTab {
         mainSplit.setDividerLocation(SIDEBAR_WIDTH);
         mainSplit.setResizeWeight(0);
 
+        // Lớp phủ: mainSplit ở lớp dưới (full), panel Log ở lớp trên (nổi đè, chỉ hiện khi bật).
+        // Dùng JLayeredPane null-layout: tự set bounds trong relayoutOverlay() mỗi lần resize/toggle.
+        overlayBase = mainSplit;
+        layered.add(mainSplit, JLayeredPane.DEFAULT_LAYER);
+        layered.add(buildLogPanel(), JLayeredPane.PALETTE_LAYER);
+        layered.addComponentListener(new ComponentAdapter() {
+            @Override
+            public void componentResized(ComponentEvent e) {
+                relayoutOverlay();
+            }
+        });
+
         root.add(buildToolbar(), BorderLayout.NORTH);
-        root.add(mainSplit, BorderLayout.CENTER);
-        root.add(buildLogPanel(), BorderLayout.EAST);
+        root.add(layered, BorderLayout.CENTER);
 
         refreshStats();
         log("ParamStorm ready.");
+    }
+
+    /** Căn lại lớp phủ: nội dung chính phủ full, panel Log bám mép phải, cao hết khung. */
+    private void relayoutOverlay() {
+        int w = layered.getWidth();
+        int h = layered.getHeight();
+        if (overlayBase != null) {
+            overlayBase.setBounds(0, 0, w, h);
+        }
+        int lw = Math.min(LOG_WIDTH, w);
+        logPanel.setBounds(w - lw, 0, lw, h);
     }
 
     /** Panel Log trượt ra/vào ở mép phải; mặc định ẩn, bật bằng nút "Log" trên toolbar. */
@@ -198,7 +226,8 @@ public final class ParamStormTab {
 
         logPanel.add(header, BorderLayout.NORTH);
         logPanel.add(new JScrollPane(logArea), BorderLayout.CENTER);
-        logPanel.setPreferredSize(new Dimension(340, 10));
+        // Opaque + viền trái để nó che hẳn nội dung bên dưới khi nổi lên (không trong suốt).
+        logPanel.setOpaque(true);
         logPanel.setBorder(BorderFactory.createMatteBorder(0, 1, 0, 0, Palette.BORDER));
         logPanel.setVisible(false);
         return logPanel;
@@ -210,9 +239,11 @@ public final class ParamStormTab {
             logUnseenError = false;
             logButton.setText("Log");
             logButton.setActive(false);
+            logPanel.getParent().setComponentZOrder(logPanel, 0);   // đảm bảo nổi trên cùng
         }
-        root.revalidate();
-        root.repaint();
+        relayoutOverlay();
+        layered.revalidate();
+        layered.repaint();
     }
 
     /** Ghi 1 dòng log (kèm giờ) vào panel Log và Burp Output. */
