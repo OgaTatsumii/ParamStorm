@@ -479,9 +479,9 @@ public final class ParamStormTab {
         header.add(navToggle, BorderLayout.EAST);
         navPanel.add(header);
 
-        navPanel.add(navItem("project", "Project", NavIcon.Kind.PROJECT));
         navPanel.add(navItem("fuzz", "Fuzz", NavIcon.Kind.FUZZ));
         navPanel.add(navItem("store", "Param Store", NavIcon.Kind.STORE));
+        navPanel.add(navItem("project", "Project", NavIcon.Kind.PROJECT));
         navPanel.add(navItem("settings", "Settings", NavIcon.Kind.SETTINGS));
         return navPanel;
     }
