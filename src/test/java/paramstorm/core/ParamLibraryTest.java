@@ -56,6 +56,27 @@ class ParamLibraryTest {
         assertEquals("x", lib.enabledEntries().get(0).name());
     }
 
+    @Test
+    void addParamIsUniqueByNameAndMergesLocations() {
+        ParamLibrary lib = new ParamLibrary();
+        lib.addParam("user_id", "1007", ParamLocation.QUERY);
+        lib.addParam("user_id", "2042", ParamLocation.JSON_BODY);
+
+        assertEquals(1, lib.size());
+        ParamLibrary.Entry e = find(lib, "user_id");
+        assertEquals("2042", e.sampleValue());   // lấy value lần thêm mới nhất
+        assertTrue(e.locations().containsAll(java.util.List.of(ParamLocation.QUERY, ParamLocation.JSON_BODY)));
+    }
+
+    @Test
+    void setValueEditsTheProbeValue() {
+        ParamLibrary lib = new ParamLibrary();
+        lib.addParam("role", "user", ParamLocation.FORM_BODY);
+        lib.setValue("role", "admin");
+        assertEquals("admin", find(lib, "role").sampleValue());
+        assertEquals("admin", find(lib, "role").probeValue("CANARY"));
+    }
+
     private static ParamLibrary.Entry find(ParamLibrary lib, String name) {
         return lib.entries().stream().filter(e -> e.name().equals(name)).findFirst().orElseThrow();
     }

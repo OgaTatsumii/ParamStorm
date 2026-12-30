@@ -84,6 +84,32 @@ public final class ParamLibrary {
         }
     }
 
+    /**
+     * Thêm 1 param đã chọn từ một request vào kho (unique theo tên): trùng tên thì gộp vị trí và
+     * cập nhật value mới nhất — không tạo bản trùng.
+     */
+    public void addParam(String name, String value, ParamLocation location) {
+        if (name == null || name.isBlank()) {
+            return;
+        }
+        Entry entry = entries.computeIfAbsent(name, Entry::new);
+        if (location != null) {
+            entry.locations.add(location);
+        }
+        entry.seenCount++;
+        if (value != null && !value.isBlank()) {
+            entry.sampleValue = value;   // lấy theo lần chọn mới nhất
+        }
+    }
+
+    /** Sửa value (giá trị dùng để bơm) của 1 param trong kho. */
+    public void setValue(String name, String value) {
+        Entry entry = entries.get(name);
+        if (entry != null) {
+            entry.sampleValue = value == null ? "" : value;
+        }
+    }
+
     public List<Entry> entries() {
         return new ArrayList<>(entries.values());
     }

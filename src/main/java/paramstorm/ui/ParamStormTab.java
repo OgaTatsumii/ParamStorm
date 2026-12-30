@@ -16,6 +16,7 @@ import paramstorm.core.FuzzResult;
 import paramstorm.core.MarkerParser;
 import paramstorm.core.ParamExtractor;
 import paramstorm.core.ParamLibrary;
+import paramstorm.core.ParamLocation;
 import paramstorm.core.PayloadEncoding;
 import paramstorm.core.PayloadStore;
 import paramstorm.core.RequestParts;
@@ -163,7 +164,30 @@ public final class ParamStormTab {
         this.requestsPanel = new RequestsPanel(this::onRequestSelected, this::onRequestRemoved);
         this.payloadPanel = new PayloadPanel(payloadStore, requestsPanel::requestCount,
                 this::refreshPresetChoices);
-        this.paramLibraryPanel = new ParamLibraryPanel(paramLibrary, this::collectParamsFromLoaded);
+        this.paramLibraryPanel = new ParamLibraryPanel(paramLibrary, this::collectParamsFromLoaded,
+                new ParamLibraryPanel.Source() {
+                    @Override public List<ParamLibraryPanel.Ref> requests() {
+                        List<ParamLibraryPanel.Ref> out = new ArrayList<>();
+                        for (String key : loaded.keySet()) {
+                            out.add(new ParamLibraryPanel.Ref(key, labelFor(key)));
+                        }
+                        return out;
+                    }
+                    @Override public List<ParamLibraryPanel.Hit> paramsOf(String key) {
+                        HttpRequestResponse rr = loaded.get(key);
+                        if (rr == null) {
+                            return List.of();
+                        }
+                        List<ParamLibraryPanel.Hit> out = new ArrayList<>();
+                        for (FuzzPoint p : new ParamExtractor()
+                                .extract(RequestParts.parse(rr.request().toString()))) {
+                            if (isStoreLocation(p.location())) {
+                                out.add(new ParamLibraryPanel.Hit(p.name(), p.originalValue(), p.location()));
+                            }
+                        }
+                        return out;
+                    }
+                });
 
         requestsPanel.setCounter(this::countFor);
         refreshPresetChoices();
@@ -1008,11 +1032,10 @@ public final class ParamStormTab {
                         .stream().map(p -> p.name()).distinct().toList();
                 requestsPanel.addEntry(new RequestsPanel.Entry(
                         key, rr.request().method(), hostOf(rr), rr.request().path(), paramNames));
-                paramLibrary.collectFrom(parts);   // gom param vào kho cho mass-assignment
             }
             payloadPanel.refreshTotals();
             requestsPanel.refreshCounts();
-            paramLibraryPanel.rebuild();
+            paramLibraryPanel.refreshRequests();   // param vào kho do người dùng chọn, không tự gom
             refreshInjectTargets();
         });
     }
@@ -1475,7 +1498,15 @@ public final class ParamStormTab {
         api.organizer().sendToOrganizer(pair);
     }
 
-    /** Gom lại param từ mọi request đang nạp (nút "Collect from loaded" ở mục Param Store). */
+    /** Vị trí param được phép đưa vào kho (tầng ứng dụng; bỏ header/selection). */
+    private static boolean isStoreLocation(ParamLocation loc) {
+        return loc == ParamLocation.QUERY
+                || loc == ParamLocation.FORM_BODY
+                || loc == ParamLocation.JSON_BODY
+                || loc == ParamLocation.MULTIPART_FIELD;
+    }
+
+    /** Gom toàn bộ param từ mọi request đang nạp (nút "All loaded" ở mục Param Store). */
     private void collectParamsFromLoaded() {
         for (HttpRequestResponse rr : loaded.values()) {
             paramLibrary.collectFrom(RequestParts.parse(rr.request().toString()));
