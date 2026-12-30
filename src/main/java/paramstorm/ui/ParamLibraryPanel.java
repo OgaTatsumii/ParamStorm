@@ -18,6 +18,9 @@ import java.util.StringJoiner;
  */
 final class ParamLibraryPanel extends JPanel {
 
+    /** Lề ngang chung cho mọi section -> các khối thẳng hàng nhau. */
+    private static final int PAD = 12;
+
     /** 1 request đã nạp (để chọn làm nguồn param). */
     record Ref(String key, String label) { }
 
@@ -46,94 +49,71 @@ final class ParamLibraryPanel extends JPanel {
         this.library = library;
         this.source = source;
 
-        // ---- Nạp: chọn request -> tick param -> Add ----
-        requestCombo.addActionListener(e -> refreshPicker());
-        pickerBox.setLayout(new BoxLayout(pickerBox, BoxLayout.Y_AXIS));
-        pickerBox.setBorder(BorderFactory.createEmptyBorder(4, 6, 4, 6));
-        JScrollPane pickerScroll = new JScrollPane(pickerBox);
-        pickerScroll.setPreferredSize(new Dimension(0, 120));
-        pickerScroll.setBorder(BorderFactory.createLineBorder(Palette.BORDER));
-
-        JButton addSelected = flatAccent("Add selected to store");
-        addSelected.addActionListener(e -> addPicked());
-
-        JPanel addFrom = new JPanel();
-        addFrom.setLayout(new BoxLayout(addFrom, BoxLayout.Y_AXIS));
-        addFrom.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createMatteBorder(0, 0, 1, 0, Palette.BORDER),
-                BorderFactory.createEmptyBorder(8, 10, 8, 10)));
-        addFrom.add(sectionLabel("Add from request"));
-        requestCombo.setAlignmentX(LEFT_ALIGNMENT);
-        requestCombo.setMaximumSize(new Dimension(Integer.MAX_VALUE, 26));
-        addFrom.add(requestCombo);
-        addFrom.add(Box.createVerticalStrut(5));
-        pickerScroll.setAlignmentX(LEFT_ALIGNMENT);
-        addFrom.add(pickerScroll);
-        addFrom.add(Box.createVerticalStrut(5));
-        JPanel addRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
-        addRow.setOpaque(false);
-        addRow.setAlignmentX(LEFT_ALIGNMENT);
-        addRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, 24));
-        addRow.add(addSelected);
-        JButton collectAll = flatAccent("All loaded");
-        collectAll.setToolTipText("Add every param from every loaded request");
-        collectAll.addActionListener(e -> {
-            if (onCollectAll != null) {
-                onCollectAll.run();
-            }
-        });
-        addRow.add(collectAll);
-        addFrom.add(addRow);
-
-        // ---- Thêm thủ công theo tên (đoán hidden param) ----
-        JPanel manual = buildManualRow();
-
         JPanel top = new JPanel();
+        top.setOpaque(false);
         top.setLayout(new BoxLayout(top, BoxLayout.Y_AXIS));
-        top.add(addFrom);
-        top.add(manual);
-
-        // ---- Kho param unique ----
-        listBox.setLayout(new BoxLayout(listBox, BoxLayout.Y_AXIS));
-        listBox.setBorder(BorderFactory.createEmptyBorder(6, 6, 6, 6));
-
-        JButton clear = flatAccent("Clear");
-        clear.addActionListener(e -> {
-            library.clear();
-            rebuild();
-        });
-        JPanel storeHead = new JPanel(new BorderLayout());
-        storeHead.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createMatteBorder(0, 0, 1, 0, Palette.LINE),
-                BorderFactory.createEmptyBorder(6, 10, 6, 8)));
-        JLabel storeTitle = sectionLabel("Stored params");
-        storeHead.add(storeTitle, BorderLayout.WEST);
-        countLabel.setFont(countLabel.getFont().deriveFont(Font.PLAIN, 11f));
-        countLabel.setForeground(Palette.MUTE);
-        JPanel east = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
-        east.setOpaque(false);
-        east.add(countLabel);
-        east.add(clear);
-        storeHead.add(east, BorderLayout.EAST);
-
-        JPanel store = new JPanel(new BorderLayout());
-        store.add(storeHead, BorderLayout.NORTH);
-        store.add(new JScrollPane(listBox), BorderLayout.CENTER);
+        top.add(buildAddFromRequest(onCollectAll));
+        top.add(buildAddByName());
 
         add(top, BorderLayout.NORTH);
-        add(store, BorderLayout.CENTER);
+        add(buildStore(), BorderLayout.CENTER);
 
         refreshRequests();
         rebuild();
     }
 
-    private JPanel buildManualRow() {
+    // ---------------------------------------------------- Nạp từ request đã chọn
+
+    private JPanel buildAddFromRequest(Runnable onCollectAll) {
+        requestCombo.addActionListener(e -> refreshPicker());
+        requestCombo.setMaximumSize(new Dimension(Integer.MAX_VALUE, 26));
+
+        pickerBox.setOpaque(false);
+        pickerBox.setLayout(new BoxLayout(pickerBox, BoxLayout.Y_AXIS));
+        pickerBox.setBorder(BorderFactory.createEmptyBorder(5, 7, 5, 7));
+        JScrollPane pickerScroll = new JScrollPane(pickerBox);
+        pickerScroll.setBorder(BorderFactory.createLineBorder(Palette.LINE));
+        pickerScroll.getViewport().setBackground(Palette.FIELD);
+        pickerScroll.setPreferredSize(new Dimension(10, 104));
+        pickerScroll.setMinimumSize(new Dimension(10, 104));
+        pickerScroll.setMaximumSize(new Dimension(Integer.MAX_VALUE, 104));
+
+        JButton addSelected = pill("Add selected", true);
+        addSelected.setToolTipText("Add the ticked params to the store");
+        addSelected.addActionListener(e -> addPicked());
+
+        JButton allLoaded = pill("All loaded", false);
+        allLoaded.setToolTipText("Add every param from every loaded request");
+        allLoaded.addActionListener(e -> {
+            if (onCollectAll != null) {
+                onCollectAll.run();
+            }
+        });
+
+        JPanel actions = new JPanel(new BorderLayout());
+        actions.setOpaque(false);
+        actions.setMaximumSize(new Dimension(Integer.MAX_VALUE, 30));
+        actions.add(addSelected, BorderLayout.WEST);
+        actions.add(allLoaded, BorderLayout.EAST);
+
+        return section("Add from request", requestCombo, strut(7), pickerScroll, strut(8), actions);
+    }
+
+    // ------------------------------------------- Thêm thủ công theo tên (hidden)
+
+    private JPanel buildAddByName() {
         JTextField nameField = new JTextField();
-        nameField.setToolTipText("Add a param name to try (hidden-param guess)");
+        nameField.setToolTipText("Param name to try (hidden-param guess)");
+        nameField.setPreferredSize(new Dimension(10, 25));
+
         JTextField valueField = new JTextField();
         valueField.setToolTipText("Value to inject (blank -> canary)");
-        valueField.setColumns(6);
-        JButton add = flatAccent("+");
+        valueField.setPreferredSize(new Dimension(76, 25));
+
+        JButton add = pill("+", false);
+        add.setToolTipText("Add this param to the store");
+        add.setPreferredSize(new Dimension(34, 25));
+
         Runnable doAdd = () -> {
             String name = nameField.getText().trim();
             if (!name.isEmpty()) {
@@ -141,22 +121,65 @@ final class ParamLibraryPanel extends JPanel {
                 nameField.setText("");
                 valueField.setText("");
                 rebuild();
+                nameField.requestFocusInWindow();
             }
         };
         add.addActionListener(e -> doAdd.run());
         nameField.addActionListener(e -> doAdd.run());
         valueField.addActionListener(e -> doAdd.run());
 
+        JPanel right = new JPanel(new BorderLayout(6, 0));
+        right.setOpaque(false);
+        right.add(valueField, BorderLayout.WEST);
+        right.add(add, BorderLayout.EAST);
+
         JPanel row = new JPanel(new BorderLayout(6, 0));
-        row.setBorder(BorderFactory.createEmptyBorder(7, 10, 7, 10));
-        JPanel fields = new JPanel(new BorderLayout(6, 0));
-        fields.setOpaque(false);
-        fields.add(nameField, BorderLayout.CENTER);
-        fields.add(valueField, BorderLayout.EAST);
-        row.add(sectionLabel("Add by name"), BorderLayout.NORTH);
-        row.add(fields, BorderLayout.CENTER);
-        row.add(add, BorderLayout.EAST);
-        return row;
+        row.setOpaque(false);
+        row.setMaximumSize(new Dimension(Integer.MAX_VALUE, 25));
+        row.add(nameField, BorderLayout.CENTER);
+        row.add(right, BorderLayout.EAST);
+
+        return section("Add by name", row);
+    }
+
+    // -------------------------------------------------------- Kho param unique
+
+    private JPanel buildStore() {
+        listBox.setOpaque(false);
+        listBox.setLayout(new BoxLayout(listBox, BoxLayout.Y_AXIS));
+        listBox.setBorder(BorderFactory.createEmptyBorder(8, PAD, 8, PAD));
+
+        JButton clear = linkButton("Clear");
+        clear.setToolTipText("Remove every stored param");
+        clear.addActionListener(e -> {
+            library.clear();
+            rebuild();
+        });
+
+        countLabel.setFont(countLabel.getFont().deriveFont(Font.PLAIN, 11f));
+        countLabel.setForeground(Palette.MUTE);
+
+        JPanel east = new JPanel(new FlowLayout(FlowLayout.RIGHT, 10, 0));
+        east.setOpaque(false);
+        east.add(countLabel);
+        east.add(clear);
+
+        JPanel head = new JPanel(new BorderLayout());
+        head.setOpaque(false);
+        head.setBorder(BorderFactory.createEmptyBorder(10, PAD, 8, PAD - 4));
+        head.add(sectionLabel("Stored params"), BorderLayout.WEST);
+        head.add(east, BorderLayout.EAST);
+
+        JScrollPane listScroll = new JScrollPane(listBox);
+        listScroll.setBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, Palette.LINE));
+        listScroll.getViewport().setOpaque(false);
+        listScroll.setOpaque(false);
+
+        JPanel store = new JPanel(new BorderLayout());
+        store.setOpaque(false);
+        store.add(head, BorderLayout.NORTH);
+        store.add(listScroll, BorderLayout.CENTER);
+        return store;
     }
 
     /** Nạp lại combo request (giữ lựa chọn cũ nếu còn). */
@@ -191,6 +214,7 @@ final class ParamLibraryPanel extends JPanel {
                 JCheckBox cb = new JCheckBox(h.name());
                 cb.setOpaque(false);
                 cb.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 11));
+                cb.setAlignmentX(LEFT_ALIGNMENT);
                 String val = h.value() == null || h.value().isBlank() ? "(no value)" : h.value();
                 cb.setToolTipText(shortLoc(h.location()) + "  =  " + val);
                 pickerHits.put(cb, h);
@@ -219,23 +243,26 @@ final class ParamLibraryPanel extends JPanel {
 
     /** Vẽ lại kho param + đồng bộ combo request. */
     void rebuild() {
-        refreshRequestsQuietly();
+        refreshRequests();
         listBox.removeAll();
+        boolean first = true;
         for (ParamLibrary.Entry entry : library.entries()) {
+            if (!first) {
+                listBox.add(Box.createVerticalStrut(6));
+            }
             listBox.add(buildStoredRow(entry));
-            listBox.add(Box.createVerticalStrut(4));
+            first = false;
         }
         if (library.isEmpty()) {
             listBox.add(mutedLabel("Empty - pick a request above and add its params"));
         }
-        countLabel.setText(library.enabledEntries().size() + " / " + library.size() + " on");
+        updateCount();
         listBox.revalidate();
         listBox.repaint();
     }
 
-    /** rebuild() cũng cần combo mới nhưng không được vòng lặp; tách riêng để gọi an toàn. */
-    private void refreshRequestsQuietly() {
-        refreshRequests();
+    private void updateCount() {
+        countLabel.setText(library.enabledEntries().size() + " / " + library.size() + " on");
     }
 
     private JPanel buildStoredRow(ParamLibrary.Entry entry) {
@@ -245,24 +272,32 @@ final class ParamLibraryPanel extends JPanel {
         checkbox.setToolTipText(metaText(entry));
         checkbox.addActionListener(e -> {
             library.setEnabled(entry.name(), checkbox.isSelected());
-            countLabel.setText(library.enabledEntries().size() + " / " + library.size() + " on");
+            updateCount();
         });
 
         JButton remove = new JButton("\u2715");
         remove.setToolTipText("Remove this param");
-        remove.setForeground(Palette.ERR_TEXT);
+        remove.setForeground(Palette.MUTE);
         remove.setFont(remove.getFont().deriveFont(Font.BOLD, 11f));
         remove.setMargin(new Insets(0, 4, 0, 4));
         remove.setFocusPainted(false);
         remove.setContentAreaFilled(false);
         remove.setBorderPainted(false);
         remove.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        remove.addMouseListener(new java.awt.event.MouseAdapter() {
+            @Override public void mouseEntered(java.awt.event.MouseEvent e) { remove.setForeground(Palette.ERR_TEXT); }
+            @Override public void mouseExited(java.awt.event.MouseEvent e) { remove.setForeground(Palette.MUTE); }
+        });
         remove.addActionListener(e -> {
             library.remove(entry.name());
             rebuild();
         });
 
-        JPanel head = new JPanel(new BorderLayout());
+        JLabel loc = new JLabel(metaText(entry));
+        loc.setForeground(Palette.MUTE);
+        loc.setFont(loc.getFont().deriveFont(Font.PLAIN, 10f));
+
+        JPanel head = new JPanel(new BorderLayout(6, 0));
         head.setOpaque(false);
         head.add(checkbox, BorderLayout.CENTER);
         head.add(remove, BorderLayout.EAST);
@@ -277,34 +312,39 @@ final class ParamLibraryPanel extends JPanel {
             @Override public void changedUpdate(DocumentEvent e) { sync(); }
         });
 
-        JLabel valLabel = new JLabel("val ");
+        JLabel valLabel = new JLabel("val");
         valLabel.setForeground(Palette.MUTE);
-        valLabel.setFont(valLabel.getFont().deriveFont(Font.PLAIN, 11f));
-        JPanel valRow = new JPanel(new BorderLayout(4, 0));
+        valLabel.setFont(valLabel.getFont().deriveFont(Font.PLAIN, 10f));
+        JPanel valRow = new JPanel(new BorderLayout(6, 0));
         valRow.setOpaque(false);
-        valRow.setBorder(BorderFactory.createEmptyBorder(3, 20, 0, 0));
+        valRow.setBorder(BorderFactory.createEmptyBorder(5, 2, 1, 2));
         valRow.add(valLabel, BorderLayout.WEST);
         valRow.add(valueField, BorderLayout.CENTER);
 
+        JPanel body = new JPanel(new BorderLayout());
+        body.setOpaque(false);
+        body.add(loc, BorderLayout.NORTH);
+        body.add(valRow, BorderLayout.CENTER);
+
         JPanel card = new JPanel(new BorderLayout());
         card.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(Palette.BORDER),
-                BorderFactory.createEmptyBorder(4, 6, 6, 4)));
+                BorderFactory.createLineBorder(Palette.LINE),
+                BorderFactory.createEmptyBorder(6, 8, 8, 6)));
         card.setBackground(Palette.FIELD);
         card.setAlignmentX(LEFT_ALIGNMENT);
-        card.setMaximumSize(new Dimension(Integer.MAX_VALUE, Integer.MAX_VALUE));
         card.add(head, BorderLayout.NORTH);
-        card.add(valRow, BorderLayout.CENTER);
+        card.add(body, BorderLayout.CENTER);
+        card.setMaximumSize(new Dimension(Integer.MAX_VALUE, card.getPreferredSize().height));
         return card;
     }
 
     private static String metaText(ParamLibrary.Entry entry) {
-        StringJoiner locs = new StringJoiner("/");
+        StringJoiner locs = new StringJoiner(" / ");
         for (ParamLocation loc : entry.locations()) {
             locs.add(shortLoc(loc));
         }
         String where = locs.length() == 0 ? "manual" : locs.toString();
-        return where + " - seen " + entry.seenCount();
+        return where + " \u00b7 seen " + entry.seenCount();
     }
 
     private static String shortLoc(ParamLocation loc) {
@@ -320,10 +360,36 @@ final class ParamLibraryPanel extends JPanel {
         };
     }
 
+    // --------------------------------------------------------------- helpers
+
+    /** Khối đồng nhất: header muted + nội dung, lề ngang PAD, 1px line dưới đáy. */
+    private static JPanel section(String title, Component... body) {
+        JPanel p = new JPanel();
+        p.setOpaque(false);
+        p.setLayout(new BoxLayout(p, BoxLayout.Y_AXIS));
+        p.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(0, 0, 1, 0, Palette.LINE),
+                BorderFactory.createEmptyBorder(10, PAD, 12, PAD)));
+        JLabel header = sectionLabel(title);
+        header.setBorder(BorderFactory.createEmptyBorder(0, 0, 7, 0));
+        p.add(header);
+        for (Component c : body) {
+            if (c instanceof JComponent jc) {
+                jc.setAlignmentX(LEFT_ALIGNMENT);
+            }
+            p.add(c);
+        }
+        return p;
+    }
+
+    private static Component strut(int h) {
+        return Box.createVerticalStrut(h);
+    }
+
     private static JLabel sectionLabel(String text) {
-        JLabel l = new JLabel(text);
+        JLabel l = new JLabel(text.toUpperCase());
         l.setAlignmentX(LEFT_ALIGNMENT);
-        l.setFont(l.getFont().deriveFont(Font.BOLD, 11f));
+        l.setFont(l.getFont().deriveFont(Font.BOLD, 10.5f));
         l.setForeground(Palette.MUTE);
         return l;
     }
@@ -332,17 +398,70 @@ final class ParamLibraryPanel extends JPanel {
         JLabel l = new JLabel(text);
         l.setForeground(Palette.MUTE);
         l.setAlignmentX(LEFT_ALIGNMENT);
-        l.setBorder(BorderFactory.createEmptyBorder(6, 4, 6, 4));
+        l.setFont(l.getFont().deriveFont(Font.PLAIN, 11.5f));
+        l.setBorder(BorderFactory.createEmptyBorder(6, 2, 6, 2));
         return l;
     }
 
-    private static JButton flatAccent(String text) {
+    /** Link chữ muted (vd Clear) - nhẹ, không viền. */
+    private static JButton linkButton(String text) {
         JButton b = new JButton(text);
         b.setBorderPainted(false);
         b.setContentAreaFilled(false);
-        b.setForeground(Palette.ACCENT);
-        b.setFont(b.getFont().deriveFont(Font.BOLD, 11f));
+        b.setFocusPainted(false);
+        b.setMargin(new Insets(0, 2, 0, 2));
+        b.setForeground(Palette.DIM);
+        b.setFont(b.getFont().deriveFont(Font.PLAIN, 11f));
         b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        b.addMouseListener(new java.awt.event.MouseAdapter() {
+            @Override public void mouseEntered(java.awt.event.MouseEvent e) { b.setForeground(Palette.ACCENT); }
+            @Override public void mouseExited(java.awt.event.MouseEvent e) { b.setForeground(Palette.DIM); }
+        });
         return b;
+    }
+
+    private static JButton pill(String text, boolean filled) {
+        return new PillButton(text, filled);
+    }
+
+    /** Nút bo tròn mềm, cùng ngôn ngữ với AccentButton của tab. */
+    private static final class PillButton extends JButton {
+
+        private final boolean filled;
+
+        PillButton(String text, boolean filled) {
+            super(text);
+            this.filled = filled;
+            setContentAreaFilled(false);
+            setBorderPainted(false);
+            setFocusPainted(false);
+            setOpaque(false);
+            setBorder(BorderFactory.createEmptyBorder(5, 13, 5, 13));
+            setFont(getFont().deriveFont(Font.BOLD, 11f));
+            setForeground(filled ? Color.WHITE : Palette.ACCENT);
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            Color base = filled ? Palette.ACCENT : Palette.ACCENT_SOFT;
+            if (!isEnabled()) {
+                base = Palette.MUTE;
+            } else if (getModel().isPressed()) {
+                base = base.darker();
+            } else if (getModel().isRollover()) {
+                base = filled ? Palette.ACCENT.brighter() : Palette.ACCENT_SOFT.brighter();
+            }
+            g2.setColor(base);
+            g2.fillRoundRect(0, 0, getWidth(), getHeight(), 12, 12);
+            if (!filled) {
+                g2.setColor(Palette.ACCENT);
+                g2.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 12, 12);
+            }
+            g2.dispose();
+            super.paintComponent(g);
+        }
     }
 }
