@@ -442,8 +442,10 @@ public final class ParamStormTab {
         item.setAlignmentX(Component.LEFT_ALIGNMENT);
         item.setMaximumSize(new Dimension(Integer.MAX_VALUE, 42));
         item.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        // mousePressed (không phải mouseClicked): click chỉ bắn khi nhấn+nhả đúng một điểm, rê nhẹ
+        // là mất event -> "bấm mà không chuyển". Nhấn xuống là chuyển ngay cho chắc.
         item.addMouseListener(new MouseAdapter() {
-            @Override public void mouseClicked(MouseEvent e) { selectView(id); }
+            @Override public void mousePressed(MouseEvent e) { selectView(id); }
         });
         navItems.put(id, item);
         return item;
@@ -1825,7 +1827,7 @@ public final class ParamStormTab {
 
         LogScrim() {
             addMouseListener(new MouseAdapter() {
-                @Override public void mouseClicked(MouseEvent e) {
+                @Override public void mousePressed(MouseEvent e) {
                     if (logTarget > 0.5) {
                         toggleLog();
                     }
@@ -1873,7 +1875,7 @@ public final class ParamStormTab {
             addMouseListener(new MouseAdapter() {
                 @Override public void mouseEntered(MouseEvent e) { hover = true; repaint(); }
                 @Override public void mouseExited(MouseEvent e) { hover = false; repaint(); }
-                @Override public void mouseClicked(MouseEvent e) { toggleLog(); }
+                @Override public void mousePressed(MouseEvent e) { toggleLog(); }
             });
         }
 
