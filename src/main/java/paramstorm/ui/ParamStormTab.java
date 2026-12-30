@@ -19,6 +19,9 @@ import paramstorm.core.ParamLibrary;
 import paramstorm.core.ParamLocation;
 import paramstorm.core.PayloadEncoding;
 import paramstorm.core.PayloadStore;
+import paramstorm.core.Project;
+import paramstorm.core.ProjectCodec;
+import paramstorm.core.ProjectStore;
 import paramstorm.core.RequestParts;
 import paramstorm.engine.FuzzEngine;
 import paramstorm.engine.OobSession;
@@ -36,7 +39,12 @@ import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.io.File;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -159,6 +167,19 @@ public final class ParamStormTab {
     private final Map<String, FuzzPoint> selectionPoints = new LinkedHashMap<>();
     private int requestCounter;
 
+    // ---- Project management: nhiều project (requests + params), lưu qua Burp, export/import file ----
+    private ProjectStore projectStore;
+    private final JComboBox<String> projectCombo = new JComboBox<>();
+    private final List<String> projectIds = new ArrayList<>();
+    private final JLabel projectSummary = new JLabel();
+    private final JLabel projectSaved = new JLabel();
+    /** Đang nạp lại projectCombo -> bỏ qua ActionEvent do chính việc nạp sinh ra. */
+    private boolean syncingProjectCombo;
+    /** Đang áp project (clear + dựng lại) -> không auto-save giữa chừng. */
+    private boolean applyingProject;
+    /** Debounce lưu project khi sửa value param liên tục. */
+    private Timer projectSaveTimer;
+
     public ParamStormTab(MontoyaApi api) {
         this.api = api;
         this.requestEditor = api.userInterface().createHttpRequestEditor();
@@ -189,9 +210,10 @@ public final class ParamStormTab {
                         }
                         return out;
                     }
-                });
+                }, this::scheduleProjectSave);
 
         requestsPanel.setCounter(this::countFor);
+        requestsPanel.setOnChanged(this::scheduleProjectSave);
         refreshPresetChoices();
         oobToggle.addActionListener(e -> {
             oobAutoSet = false;   // người dùng tự bật/tắt -> không cho preset tự tắt lại nữa
@@ -251,6 +273,7 @@ public final class ParamStormTab {
         workCard.add(workRight, BorderLayout.CENTER);
 
         mainCardsPanel.add(workCard, "work");
+        mainCardsPanel.add(buildProjectCard(), "project");
         mainCardsPanel.add(buildSettingsCard(), "settings");
 
         // Lớp phủ: nội dung chính ở lớp dưới (full); panel Log + rail ở lớp trên (nổi đè, không đẩy layout).
@@ -267,6 +290,12 @@ public final class ParamStormTab {
         shell.add(buildNav(), BorderLayout.WEST);
         shell.add(layered, BorderLayout.CENTER);
         root.add(shell, BorderLayout.CENTER);
+
+        // Project: nạp registry (sống qua reload) rồi dựng lại project đang active.
+        projectStore = new ProjectStore(new BurpProjectPersistence(api.persistence().extensionData()));
+        api.extension().registerUnloadingHandler(this::saveActiveNow);
+        applyProject(projectStore.active());
+        refreshProjectBar();
 
         selectView("fuzz");
         refreshStats();
@@ -450,6 +479,7 @@ public final class ParamStormTab {
         header.add(navToggle, BorderLayout.EAST);
         navPanel.add(header);
 
+        navPanel.add(navItem("project", "Project", NavIcon.Kind.PROJECT));
         navPanel.add(navItem("fuzz", "Fuzz", NavIcon.Kind.FUZZ));
         navPanel.add(navItem("store", "Param Store", NavIcon.Kind.STORE));
         navPanel.add(navItem("settings", "Settings", NavIcon.Kind.SETTINGS));
@@ -510,6 +540,11 @@ public final class ParamStormTab {
             e.getValue().setBackground(on ? Palette.ACCENT : Palette.PANEL);
             e.getValue().setForeground(on ? Color.WHITE : Palette.TEXT);
             e.getValue().setOpaque(on);
+        }
+        if (id.equals("project")) {
+            refreshProjectBar();
+            mainCards.show(mainCardsPanel, "project");
+            return;
         }
         if (id.equals("settings")) {
             mainCards.show(mainCardsPanel, "settings");
@@ -1041,6 +1076,7 @@ public final class ParamStormTab {
             requestsPanel.refreshCounts();
             paramLibraryPanel.refreshRequests();   // param vào kho do người dùng chọn, không tự gom
             refreshInjectTargets();
+            scheduleProjectSave();
         });
     }
 
@@ -1071,6 +1107,7 @@ public final class ParamStormTab {
             payloadPanel.refreshTotals();
             requestsPanel.refreshCounts();
             refreshInjectTargets();
+            scheduleProjectSave();
         });
     }
 
@@ -1407,6 +1444,7 @@ public final class ParamStormTab {
         payloadPanel.refreshTotals();
         refreshInjectTargets();
         refreshStats();
+        scheduleProjectSave();
     }
 
     private static String hostOf(HttpRequestResponse rr) {
@@ -1516,8 +1554,351 @@ public final class ParamStormTab {
             paramLibrary.collectFrom(RequestParts.parse(rr.request().toString()));
         }
         paramLibraryPanel.rebuild();
+        scheduleProjectSave();
         log("Params: library has " + paramLibrary.size() + " param(s) from "
                 + loaded.size() + " loaded request(s)");
+    }
+
+    // ------------------------------------------------------------- project management
+
+    /** Mục Project (nav): chọn/đổi/ xoá project + Export/Import. Mỗi project giữ requests + params. */
+    private JPanel buildProjectCard() {
+        JLabel title = new JLabel("Project");
+        title.setFont(title.getFont().deriveFont(Font.BOLD, 15f));
+
+        projectCombo.setMaximumSize(new Dimension(280, 28));
+        projectCombo.setPreferredSize(new Dimension(240, 28));
+        projectCombo.setToolTipText("Active project - switching loads its requests and params");
+        projectCombo.addActionListener(e -> {
+            if (syncingProjectCombo) {
+                return;
+            }
+            int i = projectCombo.getSelectedIndex();
+            if (i < 0 || i >= projectIds.size()) {
+                return;
+            }
+            String id = projectIds.get(i);
+            if (id.equals(projectStore.activeId())) {
+                return;
+            }
+            saveActiveNow();
+            projectStore.setActive(id);
+            applyProject(projectStore.active());
+            refreshProjectSummary();
+        });
+
+        AccentButton newBtn = new AccentButton("New", false);
+        newBtn.addActionListener(e -> newProject());
+        AccentButton renameBtn = new AccentButton("Rename", false);
+        renameBtn.addActionListener(e -> renameProject());
+        AccentButton deleteBtn = new AccentButton("Delete", false);
+        deleteBtn.addActionListener(e -> deleteProject());
+        AccentButton exportBtn = new AccentButton("Export...", true);
+        exportBtn.addActionListener(e -> exportProject());
+        AccentButton importBtn = new AccentButton("Import...", false);
+        importBtn.addActionListener(e -> importProject());
+
+        JPanel pick = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        pick.setOpaque(false);
+        JLabel active = new JLabel("Active:");
+        active.setForeground(Palette.DIM);
+        pick.add(active);
+        pick.add(projectCombo);
+        pick.add(newBtn);
+        pick.add(renameBtn);
+        pick.add(deleteBtn);
+
+        JPanel io = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        io.setOpaque(false);
+        io.add(exportBtn);
+        io.add(importBtn);
+
+        projectSummary.setFont(projectSummary.getFont().deriveFont(Font.BOLD, 12f));
+        projectSaved.setForeground(Palette.MUTE);
+        projectSaved.setFont(projectSaved.getFont().deriveFont(Font.PLAIN, 11f));
+
+        JLabel hint = new JLabel("<html>Requests (from Send to ParamStorm) and the Param Store are saved per project, "
+                + "and persist across reloads. Export writes a .json you can share; Import opens it as a new project.</html>");
+        hint.setForeground(Palette.MUTE);
+        hint.setFont(hint.getFont().deriveFont(Font.PLAIN, 11f));
+
+        JPanel form = new JPanel();
+        form.setLayout(new BoxLayout(form, BoxLayout.Y_AXIS));
+        form.setBorder(BorderFactory.createEmptyBorder(16, 16, 16, 16));
+        form.setOpaque(false);
+        for (JComponent c : new JComponent[]{title, pick, io, projectSummary, projectSaved, hint}) {
+            c.setAlignmentX(Component.LEFT_ALIGNMENT);
+        }
+        form.add(title);
+        form.add(Box.createVerticalStrut(14));
+        form.add(pick);
+        form.add(Box.createVerticalStrut(10));
+        form.add(io);
+        form.add(Box.createVerticalStrut(16));
+        form.add(projectSummary);
+        form.add(Box.createVerticalStrut(2));
+        form.add(projectSaved);
+        form.add(Box.createVerticalStrut(14));
+        form.add(hint);
+
+        JPanel card = new JPanel(new BorderLayout());
+        card.add(form, BorderLayout.NORTH);
+        return card;
+    }
+
+    private void newProject() {
+        String name = JOptionPane.showInputDialog(root, "New project name:", "New project",
+                JOptionPane.PLAIN_MESSAGE);
+        if (name != null && !name.isBlank()) {
+            saveActiveNow();
+            Project p = projectStore.create(name.trim());
+            applyProject(p);
+            refreshProjectBar();
+            log("Project: created \"" + p.name() + "\"");
+        }
+    }
+
+    private void renameProject() {
+        Project a = projectStore.active();
+        if (a == null) {
+            return;
+        }
+        String name = JOptionPane.showInputDialog(root, "Rename project:", a.name());
+        if (name != null && !name.isBlank()) {
+            projectStore.rename(a.id(), name.trim());
+            refreshProjectBar();
+        }
+    }
+
+    private void deleteProject() {
+        Project a = projectStore.active();
+        if (a == null) {
+            return;
+        }
+        int ok = JOptionPane.showConfirmDialog(root,
+                "Delete project \"" + a.name() + "\"?\nIts saved requests and params will be removed.",
+                "Delete project", JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE);
+        if (ok == JOptionPane.OK_OPTION) {
+            projectStore.delete(a.id());
+            applyProject(projectStore.active());
+            refreshProjectBar();
+            log("Project: deleted \"" + a.name() + "\"");
+        }
+    }
+
+    private void exportProject() {
+        saveActiveNow();
+        Project a = projectStore.active();
+        if (a == null) {
+            return;
+        }
+        JFileChooser fc = new JFileChooser();
+        fc.setSelectedFile(new File(safeFileName(a.name()) + ".paramstorm.json"));
+        if (fc.showSaveDialog(root) != JFileChooser.APPROVE_OPTION) {
+            return;
+        }
+        try {
+            Files.writeString(fc.getSelectedFile().toPath(),
+                    projectStore.exportJson(a.id()), StandardCharsets.UTF_8);
+            log("Project: exported \"" + a.name() + "\" to " + fc.getSelectedFile());
+        } catch (IOException ex) {
+            JOptionPane.showMessageDialog(root, "Could not write file:\n" + ex.getMessage(),
+                    "Export failed", JOptionPane.ERROR_MESSAGE);
+        }
+    }
+
+    private void importProject() {
+        JFileChooser fc = new JFileChooser();
+        if (fc.showOpenDialog(root) != JFileChooser.APPROVE_OPTION) {
+            return;
+        }
+        try {
+            String text = Files.readString(fc.getSelectedFile().toPath(), StandardCharsets.UTF_8);
+            Project incoming = ProjectCodec.fromJson(text);
+            saveActiveNow();
+            Project added = projectStore.importProject(incoming);
+            projectStore.setActive(added.id());
+            applyProject(added);
+            refreshProjectBar();
+            log("Project: imported \"" + added.name() + "\" ("
+                    + added.requests().size() + " req, " + added.params().size() + " param)");
+        } catch (RuntimeException | IOException ex) {
+            JOptionPane.showMessageDialog(root, "Not a valid ParamStorm project file.",
+                    "Import failed", JOptionPane.ERROR_MESSAGE);
+        }
+    }
+
+    /** Nạp lại combo project + tóm tắt. */
+    private void refreshProjectBar() {
+        if (projectStore == null) {
+            return;
+        }
+        syncingProjectCombo = true;
+        projectIds.clear();
+        projectCombo.removeAllItems();
+        for (Project p : projectStore.list()) {
+            projectIds.add(p.id());
+            projectCombo.addItem(p.name());
+        }
+        int idx = projectIds.indexOf(projectStore.activeId());
+        if (idx >= 0) {
+            projectCombo.setSelectedIndex(idx);
+        }
+        syncingProjectCombo = false;
+        refreshProjectSummary();
+    }
+
+    private void refreshProjectSummary() {
+        if (projectStore == null) {
+            return;
+        }
+        Project a = projectStore.active();
+        if (a == null) {
+            return;
+        }
+        projectSummary.setText(loaded.size() + " requests \u00b7 " + paramLibrary.size() + " params");
+        projectSaved.setText("Saved " + new java.text.SimpleDateFormat("HH:mm:ss")
+                .format(new java.util.Date(a.updatedAt())));
+    }
+
+    /** Lưu snapshot hiện tại vào project đang active (debounce qua {@link #scheduleProjectSave()}). */
+    private void saveActiveNow() {
+        if (applyingProject || projectStore == null) {
+            return;
+        }
+        Project a = projectStore.active();
+        if (a == null) {
+            return;
+        }
+        projectStore.save(captureActiveProject(a.id(), a.name(), a.createdAt()));
+        refreshProjectSummary();
+    }
+
+    private void scheduleProjectSave() {
+        if (applyingProject || projectStore == null) {
+            return;
+        }
+        if (projectSaveTimer == null) {
+            projectSaveTimer = new Timer(500, e -> saveActiveNow());
+            projectSaveTimer.setRepeats(false);
+        }
+        projectSaveTimer.restart();
+    }
+
+    /** Dựng {@link Project} từ trạng thái hiện tại: loaded requests + include/chọn param + kho param. */
+    private Project captureActiveProject(String id, String name, long createdAt) {
+        List<Project.Req> reqs = new ArrayList<>();
+        for (Map.Entry<String, HttpRequestResponse> e : loaded.entrySet()) {
+            String key = e.getKey();
+            HttpRequestResponse rr = e.getValue();
+            HttpService svc = rr.httpService();
+            if (svc == null) {
+                continue;
+            }
+            String reqB64 = Base64.getEncoder().encodeToString(rr.request().toByteArray().getBytes());
+            String respB64 = rr.response() == null ? null
+                    : Base64.getEncoder().encodeToString(rr.response().toByteArray().getBytes());
+            reqs.add(new Project.Req(key, svc.host(), svc.port(), svc.secure(),
+                    rr.request().method(), rr.request().path(), reqB64, respB64,
+                    requestsPanel.isIncluded(key), new ArrayList<>(requestsPanel.selectedParamsFor(key))));
+        }
+        List<Project.Param> params = new ArrayList<>();
+        for (ParamLibrary.Entry en : paramLibrary.entries()) {
+            List<String> locs = new ArrayList<>();
+            for (ParamLocation l : en.locations()) {
+                locs.add(l.name());
+            }
+            params.add(new Project.Param(en.name(), en.sampleValue(), locs, en.isEnabled(), en.seenCount()));
+        }
+        return new Project(id, name, createdAt, System.currentTimeMillis(), reqs, params);
+    }
+
+    /** Clear sạch rồi dựng lại UI/dữ liệu từ 1 project (dùng khi switch / import / startup). */
+    private void applyProject(Project p) {
+        applyingProject = true;
+        try {
+            loaded.clear();
+            selectionPoints.clear();
+            requestsPanel.clearAll();
+            paramLibrary.clear();
+            tableModel.clear();
+            requestEditor.setRequest(HttpRequest.httpRequest(""));
+            responseEditor.setResponse(HttpResponse.httpResponse(ByteArray.byteArray("")));
+            currentService = null;
+            sendButton.setEnabled(false);
+            organizerButton.setEnabled(false);
+
+            if (p != null) {
+                int maxIdx = -1;
+                for (Project.Req r : p.requests()) {
+                    try {
+                        HttpService svc = HttpService.httpService(r.host(), r.port(), r.secure());
+                        HttpRequest request = HttpRequest.httpRequest(svc,
+                                ByteArray.byteArray(Base64.getDecoder().decode(r.rawRequestB64())));
+                        HttpResponse response = null;
+                        if (r.rawResponseB64() != null && !r.rawResponseB64().isBlank()) {
+                            response = HttpResponse.httpResponse(
+                                    ByteArray.byteArray(Base64.getDecoder().decode(r.rawResponseB64())));
+                        }
+                        HttpRequestResponse rr = HttpRequestResponse.httpRequestResponse(request, response);
+                        loaded.put(r.key(), rr);
+                        List<String> paramNames = new ParamExtractor()
+                                .extract(RequestParts.parse(request.toString()))
+                                .stream().map(fp -> fp.name()).distinct().toList();
+                        requestsPanel.addEntry(new RequestsPanel.Entry(r.key(), request.method(),
+                                hostOf(rr), request.path(), paramNames), r.included(), r.selectedParams());
+                        maxIdx = Math.max(maxIdx, indexOfKey(r.key()));
+                    } catch (RuntimeException ex) {
+                        log("Project: skipped a request that could not be rebuilt");
+                    }
+                }
+                requestCounter = Math.max(requestCounter, maxIdx + 1);
+
+                for (Project.Param pm : p.params()) {
+                    List<ParamLocation> locs = new ArrayList<>();
+                    for (String s : pm.locations()) {
+                        ParamLocation l = parseLocation(s);
+                        if (l != null) {
+                            locs.add(l);
+                        }
+                    }
+                    paramLibrary.restore(pm.name(), pm.value(), locs, pm.enabled(), pm.seenCount());
+                }
+            }
+
+            payloadPanel.refreshTotals();
+            requestsPanel.refreshCounts();
+            paramLibraryPanel.rebuild();
+            refreshInjectTargets();
+            refreshStats();
+        } finally {
+            applyingProject = false;
+        }
+    }
+
+    /** "req12" -> 12; không khớp -> -1 (để tính lại requestCounter tránh trùng key). */
+    private static int indexOfKey(String key) {
+        if (key != null && key.startsWith("req")) {
+            try {
+                return Integer.parseInt(key.substring(3));
+            } catch (NumberFormatException ignore) {
+                return -1;
+            }
+        }
+        return -1;
+    }
+
+    private static ParamLocation parseLocation(String s) {
+        try {
+            return ParamLocation.valueOf(s);
+        } catch (IllegalArgumentException | NullPointerException ex) {
+            return null;
+        }
+    }
+
+    private static String safeFileName(String name) {
+        String s = name == null ? "project" : name.trim().replaceAll("[^A-Za-z0-9._-]+", "_");
+        return s.isBlank() ? "project" : s;
     }
 
     private void startFuzz() {
@@ -2047,7 +2428,7 @@ public final class ParamStormTab {
     /** Icon vector nhỏ cho nav (tự vẽ để không phụ thuộc font/emoji); màu theo foreground của label. */
     private static final class NavIcon implements javax.swing.Icon {
 
-        enum Kind { FUZZ, STORE, SETTINGS, CHEVRON_LEFT, CHEVRON_RIGHT }
+        enum Kind { PROJECT, FUZZ, STORE, SETTINGS, CHEVRON_LEFT, CHEVRON_RIGHT }
 
         private final Kind kind;
         private final int size;
@@ -2069,6 +2450,15 @@ public final class ParamStormTab {
             g2.setStroke(new BasicStroke(1.8f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
             int s = size;
             switch (kind) {
+                case PROJECT -> {   // folder: thân + tab nhỏ
+                    int left = (int) (s * 0.12), right = (int) (s * 0.88);
+                    int top = (int) (s * 0.30), bottom = (int) (s * 0.80);
+                    int tabTop = (int) (s * 0.22), tabRight = (int) (s * 0.46);
+                    g2.drawLine(left, tabTop, tabRight, tabTop);
+                    g2.drawLine(tabRight, tabTop, (int) (s * 0.54), top);
+                    g2.drawRoundRect(left, top, right - left, bottom - top,
+                            (int) (s * 0.1), (int) (s * 0.1));
+                }
                 case FUZZ -> {   // tia sét
                     int[] px = {(int) (s * 0.55), (int) (s * 0.28), (int) (s * 0.50),
                             (int) (s * 0.45), (int) (s * 0.72), (int) (s * 0.50)};

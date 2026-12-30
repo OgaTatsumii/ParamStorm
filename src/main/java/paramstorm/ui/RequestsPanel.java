@@ -41,6 +41,8 @@ final class RequestsPanel extends JPanel {
     private final Map<String, JLabel> countLabels = new LinkedHashMap<>();
     private final Map<String, JPanel> cardsByKey = new LinkedHashMap<>();
     private String selectedKey;
+    /** Báo cho tab biết có thay đổi (include / chọn param) để lưu project. */
+    private Runnable onChanged = () -> { };
 
     RequestsPanel(Consumer<String> onSelect, Consumer<String> onRemove) {
         super(new BorderLayout());
@@ -61,6 +63,7 @@ final class RequestsPanel extends JPanel {
                     cb.setSelected(on);
                 }
             }
+            onChanged.run();
         });
 
         JPanel header = new JPanel(new BorderLayout());
@@ -78,13 +81,41 @@ final class RequestsPanel extends JPanel {
         this.counter = counter;
     }
 
+    void setOnChanged(Runnable r) {
+        this.onChanged = r == null ? () -> { } : r;
+    }
+
     void addEntry(Entry entry) {
+        addEntry(entry, true, Set.of());
+    }
+
+    /** Nạp 1 request kèm trạng thái include + param đã chọn (dùng khi khôi phục project). */
+    void addEntry(Entry entry, boolean includedFlag, java.util.Collection<String> selParams) {
         entries.put(entry.key(), entry);
-        included.put(entry.key(), true);
-        selectedParams.put(entry.key(), new LinkedHashSet<>());
+        included.put(entry.key(), includedFlag);
+        selectedParams.put(entry.key(), new LinkedHashSet<>(selParams == null ? Set.of() : selParams));
 
         listBox.add(buildCard(entry));
         listBox.add(Box.createVerticalStrut(5));
+        listBox.revalidate();
+        listBox.repaint();
+    }
+
+    boolean isIncluded(String key) {
+        return Boolean.TRUE.equals(included.get(key));
+    }
+
+    /** Xoá sạch mọi request (dùng khi chuyển project). */
+    void clearAll() {
+        entries.clear();
+        included.clear();
+        selectedParams.clear();
+        includeCheckboxes.clear();
+        countLabels.clear();
+        cardsByKey.clear();
+        selectedKey = null;
+        selectAll.setSelected(true);
+        listBox.removeAll();
         listBox.revalidate();
         listBox.repaint();
     }
@@ -185,6 +216,7 @@ final class RequestsPanel extends JPanel {
             if (!include.isSelected()) {
                 selectAll.setSelected(false);
             }
+            onChanged.run();
         });
         includeCheckboxes.put(key, include);
 
@@ -300,6 +332,7 @@ final class RequestsPanel extends JPanel {
         JCheckBox checkbox = new JCheckBox(param);
         checkbox.setOpaque(false);
         checkbox.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 11));
+        checkbox.setSelected(selectedParams.getOrDefault(requestKey, Set.of()).contains(param));
         checkbox.addActionListener(e -> {
             Set<String> set = selectedParams.computeIfAbsent(requestKey, k -> new LinkedHashSet<>());
             if (checkbox.isSelected()) {
@@ -307,6 +340,7 @@ final class RequestsPanel extends JPanel {
             } else {
                 set.remove(param);
             }
+            onChanged.run();
         });
 
         JPanel row = new JPanel(new BorderLayout());

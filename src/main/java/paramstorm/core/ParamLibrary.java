@@ -102,6 +102,21 @@ public final class ParamLibrary {
         }
     }
 
+    /** Khôi phục nguyên trạng 1 param (dùng khi nạp project): giữ đúng value/vị trí/bật-tắt/số lần thấy. */
+    public void restore(String name, String value, java.util.Collection<ParamLocation> locations,
+                        boolean enabled, int seenCount) {
+        if (name == null || name.isBlank()) {
+            return;
+        }
+        Entry entry = entries.computeIfAbsent(name, Entry::new);
+        if (locations != null) {
+            entry.locations.addAll(locations);
+        }
+        entry.sampleValue = value == null ? "" : value;
+        entry.enabled = enabled;
+        entry.seenCount = seenCount;
+    }
+
     /** Sửa value (giá trị dùng để bơm) của 1 param trong kho. */
     public void setValue(String name, String value) {
         Entry entry = entries.get(name);

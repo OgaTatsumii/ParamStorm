@@ -35,6 +35,8 @@ final class ParamLibraryPanel extends JPanel {
 
     private final ParamLibrary library;
     private final Source source;
+    /** Báo cho tab biết kho param đổi (thêm/xoá/sửa value/bật-tắt) để lưu project. */
+    private final Runnable onChanged;
 
     private final JComboBox<String> requestCombo = new JComboBox<>();
     private final List<String> requestKeys = new java.util.ArrayList<>();
@@ -44,10 +46,11 @@ final class ParamLibraryPanel extends JPanel {
     private final JPanel listBox = new ScrollFitPanel();
     private final JLabel countLabel = new JLabel();
 
-    ParamLibraryPanel(ParamLibrary library, Runnable onCollectAll, Source source) {
+    ParamLibraryPanel(ParamLibrary library, Runnable onCollectAll, Source source, Runnable onChanged) {
         super(new BorderLayout());
         this.library = library;
         this.source = source;
+        this.onChanged = onChanged == null ? () -> { } : onChanged;
 
         JPanel top = new JPanel();
         top.setOpaque(false);
@@ -121,6 +124,7 @@ final class ParamLibraryPanel extends JPanel {
                 nameField.setText("");
                 valueField.setText("");
                 rebuild();
+                onChanged.run();
                 nameField.requestFocusInWindow();
             }
         };
@@ -154,6 +158,7 @@ final class ParamLibraryPanel extends JPanel {
         clear.addActionListener(e -> {
             library.clear();
             rebuild();
+            onChanged.run();
         });
 
         countLabel.setFont(countLabel.getFont().deriveFont(Font.PLAIN, 11f));
@@ -238,6 +243,7 @@ final class ParamLibraryPanel extends JPanel {
         }
         if (added > 0) {
             rebuild();
+            onChanged.run();
         }
     }
 
@@ -273,6 +279,7 @@ final class ParamLibraryPanel extends JPanel {
         checkbox.addActionListener(e -> {
             library.setEnabled(entry.name(), checkbox.isSelected());
             updateCount();
+            onChanged.run();
         });
 
         JButton remove = new JButton("\u2715");
@@ -291,6 +298,7 @@ final class ParamLibraryPanel extends JPanel {
         remove.addActionListener(e -> {
             library.remove(entry.name());
             rebuild();
+            onChanged.run();
         });
 
         JLabel loc = new JLabel(metaText(entry));
@@ -306,7 +314,7 @@ final class ParamLibraryPanel extends JPanel {
         valueField.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 11));
         valueField.setToolTipText("Value injected for this param (blank -> canary)");
         valueField.getDocument().addDocumentListener(new DocumentListener() {
-            private void sync() { library.setValue(entry.name(), valueField.getText()); }
+            private void sync() { library.setValue(entry.name(), valueField.getText()); onChanged.run(); }
             @Override public void insertUpdate(DocumentEvent e) { sync(); }
             @Override public void removeUpdate(DocumentEvent e) { sync(); }
             @Override public void changedUpdate(DocumentEvent e) { sync(); }
