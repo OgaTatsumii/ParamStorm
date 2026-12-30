@@ -1617,10 +1617,17 @@ public final class ParamStormTab {
         projectSaved.setForeground(Palette.MUTE);
         projectSaved.setFont(projectSaved.getFont().deriveFont(Font.PLAIN, 11f));
 
-        JLabel hint = new JLabel("<html>Requests (from Send to ParamStorm) and the Param Store are saved per project, "
-                + "and persist across reloads. Export writes a .json you can share; Import opens it as a new project.</html>");
+        JTextArea hint = new JTextArea("Requests (from Send to ParamStorm) and the Param Store are saved per project, "
+                + "and persist across reloads. Export writes a .json you can share; Import opens it as a new project.");
+        hint.setEditable(false);
+        hint.setFocusable(false);
+        hint.setOpaque(false);
+        hint.setLineWrap(true);
+        hint.setWrapStyleWord(true);
+        hint.setBorder(null);
         hint.setForeground(Palette.MUTE);
         hint.setFont(hint.getFont().deriveFont(Font.PLAIN, 11f));
+        hint.setMaximumSize(new Dimension(620, Integer.MAX_VALUE));
 
         JPanel form = new JPanel();
         form.setLayout(new BoxLayout(form, BoxLayout.Y_AXIS));
