@@ -88,6 +88,8 @@ public final class ParamStormTab {
     private double logFraction;
     private double logTarget;
     private Timer logTimer;
+    /** Vị trí dọc của rail theo tỉ lệ chiều cao (0=trên, 1=dưới) — người dùng kéo để đặt lại. */
+    private double logRailY = 0.5;
     /** Có lỗi mới ghi khi panel Log đang đóng -> chấm đỏ trên rail cho người dùng để ý. */
     private boolean logUnseenError;
     private final JLabel rateLabel = new JLabel();
@@ -290,8 +292,10 @@ public final class ParamStormTab {
         logPanel.setBounds(panelX, 0, LOG_WIDTH, h);
         logPanel.setVisible(visible > 0);
         if (logRail != null) {
-            int tabH = Math.min(96, h);           // rail là cái tay cầm nhỏ, canh giữa theo chiều dọc
-            logRail.setBounds(panelX - RAIL_WIDTH, (h - tabH) / 2, RAIL_WIDTH, tabH);
+            int tabH = Math.min(96, h);           // rail là cái tay cầm nhỏ, vị trí dọc do người dùng kéo
+            int cy = (int) Math.round(h * logRailY);
+            int y = Math.max(0, Math.min(h - tabH, cy - tabH / 2));
+            logRail.setBounds(panelX - RAIL_WIDTH, y, RAIL_WIDTH, tabH);
         }
     }
 
@@ -1904,14 +1908,39 @@ public final class ParamStormTab {
     private final class LogRail extends JComponent {
 
         private boolean hover;
+        private int pressLayeredY;   // Y lúc bấm, quy về toạ độ của 'layered'
+        private boolean dragged;     // đã kéo đủ xa -> coi là di chuyển, không toggle
 
         LogRail() {
             setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-            setToolTipText("Activity log");
+            setToolTipText("Activity log - click to open, drag to move");
             addMouseListener(new MouseAdapter() {
                 @Override public void mouseEntered(MouseEvent e) { hover = true; repaint(); }
                 @Override public void mouseExited(MouseEvent e) { hover = false; repaint(); }
-                @Override public void mousePressed(MouseEvent e) { toggleLog(); }
+                @Override public void mousePressed(MouseEvent e) {
+                    pressLayeredY = getY() + e.getY();
+                    dragged = false;
+                }
+                @Override public void mouseReleased(MouseEvent e) {
+                    if (!dragged) {
+                        toggleLog();
+                    }
+                }
+            });
+            addMouseMotionListener(new java.awt.event.MouseMotionAdapter() {
+                @Override public void mouseDragged(MouseEvent e) {
+                    int curLayeredY = getY() + e.getY();
+                    if (!dragged && Math.abs(curLayeredY - pressLayeredY) > 3) {
+                        dragged = true;
+                    }
+                    if (dragged) {
+                        int h = layered.getHeight();
+                        if (h > 0) {
+                            logRailY = Math.max(0.0, Math.min(1.0, curLayeredY / (double) h));
+                            relayoutOverlay();
+                        }
+                    }
+                }
             });
         }
 
