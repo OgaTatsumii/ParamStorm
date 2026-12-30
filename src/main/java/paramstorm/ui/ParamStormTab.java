@@ -114,6 +114,12 @@ public final class ParamStormTab {
     private final CardLayout actionCards = new CardLayout();
     private final JPanel actionCardsPanel = new JPanel(actionCards);
     private final java.util.Map<String, JComponent> navItems = new LinkedHashMap<>();
+    private JPanel navPanel;
+    private JPanel navBrand;
+    private JButton navToggle;
+    private boolean navCollapsed;
+    private static final int NAV_WIDTH = 188;
+    private static final int NAV_WIDTH_MIN = 52;
 
     // ---- Param Store (inject) action bar ----
     private final AccentButton runInjectButton = new AccentButton("Run Inject", true);
@@ -382,38 +388,55 @@ public final class ParamStormTab {
 
     // ---------------------------------------------------------------- dashboard nav
 
-    /** Cột điều hướng dọc bên trái: brand + các mục Fuzz / Param Store / Settings. */
+    /** Cột điều hướng dọc bên trái: brand + nút thu gọn + các mục Fuzz / Param Store / Settings. */
     private JPanel buildNav() {
-        JPanel nav = new JPanel();
-        nav.setLayout(new BoxLayout(nav, BoxLayout.Y_AXIS));
-        nav.setBorder(BorderFactory.createMatteBorder(0, 0, 0, 1, Palette.BORDER));
-        nav.setPreferredSize(new Dimension(188, 0));
+        navPanel = new JPanel();
+        navPanel.setLayout(new BoxLayout(navPanel, BoxLayout.Y_AXIS));
+        navPanel.setBorder(BorderFactory.createMatteBorder(0, 0, 0, 1, Palette.BORDER));
+        navPanel.setPreferredSize(new Dimension(NAV_WIDTH, 0));
 
         JLabel titlePlain = new JLabel("Param");
         titlePlain.setFont(titlePlain.getFont().deriveFont(Font.BOLD, 15f));
         JLabel titleAccent = new JLabel("Storm");
         titleAccent.setFont(titleAccent.getFont().deriveFont(Font.BOLD, 15f));
         titleAccent.setForeground(Palette.ACCENT);
-        JPanel brand = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
-        brand.setOpaque(false);
-        brand.setAlignmentX(Component.LEFT_ALIGNMENT);
-        brand.setMaximumSize(new Dimension(Integer.MAX_VALUE, 46));
-        brand.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createMatteBorder(0, 0, 1, 0, Palette.LINE),
-                BorderFactory.createEmptyBorder(14, 16, 12, 16)));
-        brand.add(titlePlain);
-        brand.add(titleAccent);
-        nav.add(brand);
+        navBrand = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        navBrand.setOpaque(false);
+        navBrand.add(titlePlain);
+        navBrand.add(titleAccent);
 
-        nav.add(navItem("fuzz", "Fuzz"));
-        nav.add(navItem("store", "Param Store"));
-        nav.add(navItem("settings", "Settings"));
-        return nav;
+        navToggle = new JButton(new NavIcon(NavIcon.Kind.CHEVRON_LEFT, 14));
+        navToggle.setToolTipText("Collapse sidebar");
+        navToggle.setBorderPainted(false);
+        navToggle.setContentAreaFilled(false);
+        navToggle.setFocusPainted(false);
+        navToggle.setMargin(new Insets(2, 4, 2, 4));
+        navToggle.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        navToggle.addActionListener(e -> setNavCollapsed(!navCollapsed));
+
+        JPanel header = new JPanel(new BorderLayout());
+        header.setOpaque(false);
+        header.setAlignmentX(Component.LEFT_ALIGNMENT);
+        header.setMaximumSize(new Dimension(Integer.MAX_VALUE, 46));
+        header.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(0, 0, 1, 0, Palette.LINE),
+                BorderFactory.createEmptyBorder(12, 14, 12, 8)));
+        header.add(navBrand, BorderLayout.CENTER);
+        header.add(navToggle, BorderLayout.EAST);
+        navPanel.add(header);
+
+        navPanel.add(navItem("fuzz", "Fuzz", NavIcon.Kind.FUZZ));
+        navPanel.add(navItem("store", "Param Store", NavIcon.Kind.STORE));
+        navPanel.add(navItem("settings", "Settings", NavIcon.Kind.SETTINGS));
+        return navPanel;
     }
 
-    private JComponent navItem(String id, String label) {
-        JLabel item = new JLabel("  " + label);
-        item.setOpaque(true);
+    private JComponent navItem(String id, String label, NavIcon.Kind kind) {
+        JLabel item = new JLabel(label, new NavIcon(kind, 16), SwingConstants.LEFT);
+        item.putClientProperty("fullText", label);
+        item.setIconTextGap(10);
+        item.setOpaque(false);
+        item.setToolTipText(label);
         item.setFont(item.getFont().deriveFont(Font.BOLD, 13f));
         item.setBorder(BorderFactory.createEmptyBorder(11, 16, 11, 16));
         item.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -424,6 +447,24 @@ public final class ParamStormTab {
         });
         navItems.put(id, item);
         return item;
+    }
+
+    /** Thu gọn / mở lại cột nav: thu gọn thì chỉ còn icon (chữ ẩn, tooltip giữ tên mục). */
+    private void setNavCollapsed(boolean collapsed) {
+        navCollapsed = collapsed;
+        navPanel.setPreferredSize(new Dimension(collapsed ? NAV_WIDTH_MIN : NAV_WIDTH, 0));
+        navBrand.setVisible(!collapsed);
+        navToggle.setIcon(new NavIcon(collapsed ? NavIcon.Kind.CHEVRON_RIGHT : NavIcon.Kind.CHEVRON_LEFT, 14));
+        navToggle.setToolTipText(collapsed ? "Expand sidebar" : "Collapse sidebar");
+        for (JComponent comp : navItems.values()) {
+            JLabel item = (JLabel) comp;
+            String full = (String) item.getClientProperty("fullText");
+            item.setText(collapsed ? "" : full);
+            item.setHorizontalAlignment(collapsed ? SwingConstants.CENTER : SwingConstants.LEFT);
+            item.setBorder(BorderFactory.createEmptyBorder(11, collapsed ? 0 : 16, 11, collapsed ? 0 : 16));
+        }
+        navPanel.revalidate();
+        navPanel.repaint();
     }
 
     /** Chuyển mục: tô sáng nav, đổi card nội dung + sidebar + thanh action, lọc bảng theo cờ inject. */
@@ -1933,6 +1974,69 @@ public final class ParamStormTab {
             oob.setText(oobN + " oob");
             err.setText(errors + " err");
             avg.setText("avg " + avgMs + " ms");
+        }
+    }
+
+    /** Icon vector nhỏ cho nav (tự vẽ để không phụ thuộc font/emoji); màu theo foreground của label. */
+    private static final class NavIcon implements javax.swing.Icon {
+
+        enum Kind { FUZZ, STORE, SETTINGS, CHEVRON_LEFT, CHEVRON_RIGHT }
+
+        private final Kind kind;
+        private final int size;
+
+        NavIcon(Kind kind, int size) {
+            this.kind = kind;
+            this.size = size;
+        }
+
+        @Override public int getIconWidth() { return size; }
+        @Override public int getIconHeight() { return size; }
+
+        @Override
+        public void paintIcon(Component c, Graphics g, int x, int y) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g2.translate(x, y);
+            g2.setColor(c.getForeground());
+            g2.setStroke(new BasicStroke(1.8f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            int s = size;
+            switch (kind) {
+                case FUZZ -> {   // tia sét
+                    int[] px = {(int) (s * 0.55), (int) (s * 0.28), (int) (s * 0.50),
+                            (int) (s * 0.45), (int) (s * 0.72), (int) (s * 0.50)};
+                    int[] py = {(int) (s * 0.05), (int) (s * 0.58), (int) (s * 0.58),
+                            (int) (s * 0.95), (int) (s * 0.42), (int) (s * 0.42)};
+                    g2.fillPolygon(px, py, px.length);
+                }
+                case STORE -> {   // database: 3 đĩa chồng
+                    int w = (int) (s * 0.72), h = (int) (s * 0.22), ox = (int) (s * 0.14);
+                    for (int i = 0; i < 3; i++) {
+                        int oy = (int) (s * 0.12) + i * (int) (s * 0.28);
+                        g2.drawOval(ox, oy, w, h);
+                    }
+                    g2.drawLine(ox, (int) (s * 0.23), ox, (int) (s * 0.68));
+                    g2.drawLine(ox + w, (int) (s * 0.23), ox + w, (int) (s * 0.68));
+                }
+                case SETTINGS -> {   // sliders: 2 thanh + núm
+                    int x1 = (int) (s * 0.15), x2 = (int) (s * 0.85);
+                    int ya = (int) (s * 0.33), yb = (int) (s * 0.67);
+                    g2.drawLine(x1, ya, x2, ya);
+                    g2.drawLine(x1, yb, x2, yb);
+                    int r = Math.max(2, (int) (s * 0.14));
+                    g2.fillOval((int) (s * 0.62) - r, ya - r, r * 2, r * 2);
+                    g2.fillOval((int) (s * 0.34) - r, yb - r, r * 2, r * 2);
+                }
+                case CHEVRON_LEFT -> {
+                    g2.drawLine((int) (s * 0.62), (int) (s * 0.22), (int) (s * 0.36), (int) (s * 0.5));
+                    g2.drawLine((int) (s * 0.36), (int) (s * 0.5), (int) (s * 0.62), (int) (s * 0.78));
+                }
+                case CHEVRON_RIGHT -> {
+                    g2.drawLine((int) (s * 0.38), (int) (s * 0.22), (int) (s * 0.64), (int) (s * 0.5));
+                    g2.drawLine((int) (s * 0.64), (int) (s * 0.5), (int) (s * 0.38), (int) (s * 0.78));
+                }
+            }
+            g2.dispose();
         }
     }
 
