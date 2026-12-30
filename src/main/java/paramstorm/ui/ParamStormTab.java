@@ -72,7 +72,6 @@ public final class ParamStormTab {
     private final JSpinner latencySpinner = new JSpinner(new SpinnerNumberModel(300, 1, 60000, 50));
     private final JCheckBox oobToggle = new JCheckBox("Use Burp Collaborator (OOB)");
     private OobSession oobSession;
-    private final AccentButton settingsButton = new AccentButton("Settings", false);
     private final JTextArea logArea = new JTextArea();
     private final JPanel logPanel = new JPanel(new BorderLayout());
     /** Lớp phủ: nội dung chính nằm dưới, panel Log + rail nổi đè lên trên (không đẩy co layout). */
@@ -102,11 +101,30 @@ public final class ParamStormTab {
     private boolean syncingPresets;
     private final JTextField searchField = new JTextField();
 
-    /** Chế độ chạy: bắn payload vào param (false) hay bơm param của kho sang request (true). */
-    private final JComboBox<String> modeCombo =
-            new JComboBox<>(new String[]{"Payload fuzz", "Param inject"});
     /** Giá trị bơm khi một param chưa có giá trị mẫu nào. */
     private static final String INJECT_CANARY = "paramstorm1";
+
+    // ---- Dashboard: nav trái + CardLayout cho Fuzz / Param Store / Settings ----
+    /** Mục đang xem: "fuzz" | "store" | "settings". */
+    private String currentView = "fuzz";
+    private final CardLayout mainCards = new CardLayout();
+    private final JPanel mainCardsPanel = new JPanel(mainCards);
+    private final CardLayout leftCards = new CardLayout();
+    private final JPanel leftCardsPanel = new JPanel(leftCards);
+    private final CardLayout actionCards = new CardLayout();
+    private final JPanel actionCardsPanel = new JPanel(actionCards);
+    private final java.util.Map<String, JComponent> navItems = new LinkedHashMap<>();
+
+    // ---- Param Store (inject) action bar ----
+    private final AccentButton runInjectButton = new AccentButton("Run Inject", true);
+    private final AccentButton injectCancelButton = new AccentButton("Cancel", false);
+    private final JComboBox<String> injectTargetCombo = new JComboBox<>();
+    /** Key request tương ứng từng item của injectTargetCombo; phần tử đầu (null) = tất cả. */
+    private final List<String> injectTargetKeys = new ArrayList<>();
+    private final JProgressBar injectProgress = new JProgressBar(0, 100);
+    private final JLabel injectStat = new JLabel();
+    /** Collaborator được bật tự động do preset OOB (để biết khi nào được phép tự tắt lại). */
+    private boolean oobAutoSet;
 
     private final PayloadStore payloadStore = PayloadStore.withDefaults();
     private final ParamLibrary paramLibrary = new ParamLibrary();
@@ -141,7 +159,10 @@ public final class ParamStormTab {
 
         requestsPanel.setCounter(this::countFor);
         refreshPresetChoices();
-        oobToggle.addActionListener(e -> onOobToggled());
+        oobToggle.addActionListener(e -> {
+            oobAutoSet = false;   // người dùng tự bật/tắt -> không cho preset tự tắt lại nữa
+            onOobToggled();
+        });
 
         sendButton.setEnabled(false);
         sendButton.addActionListener(e -> sendManually());
@@ -174,22 +195,38 @@ public final class ParamStormTab {
         editorsPanel.add(editorsSplit, BorderLayout.CENTER);
         bindSendShortcut(editorsPanel);
 
+        // Vùng kết quả + editor dùng CHUNG cho cả Fuzz và Param Store; chỉ sidebar trái + thanh action
+        // đổi theo mục đang xem (lọc theo cờ inject để Fuzz chỉ thấy kết quả fuzz, Store chỉ thấy inject).
         JSplitPane rightSplit = new JSplitPane(JSplitPane.VERTICAL_SPLIT, buildResultsPanel(), editorsPanel);
         rightSplit.setResizeWeight(0.72);
 
-        JSplitPane mainSplit = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, buildSidebar(), rightSplit);
-        mainSplit.setDividerLocation(SIDEBAR_WIDTH);
-        mainSplit.setResizeWeight(0);
+        leftCardsPanel.add(buildSidebar(), "fuzz");
+        leftCardsPanel.add(paramLibraryPanel, "store");
+        leftCardsPanel.setPreferredSize(new Dimension(SIDEBAR_WIDTH, 0));
+        leftCardsPanel.setMinimumSize(new Dimension(SIDEBAR_WIDTH, 0));
 
-        // Lớp phủ: mainSplit ở lớp dưới (full); panel Log + rail ở lớp trên (nổi đè, không đẩy layout).
-        // JLayeredPane null-layout -> tự set bounds trong relayoutOverlay() mỗi lần resize/animate.
-        overlayBase = mainSplit;
+        actionCardsPanel.add(buildFuzzActions(), "fuzz");
+        actionCardsPanel.add(buildInjectActions(), "store");
+
+        JPanel workRight = new JPanel(new BorderLayout());
+        workRight.add(actionCardsPanel, BorderLayout.NORTH);
+        workRight.add(rightSplit, BorderLayout.CENTER);
+
+        JPanel workCard = new JPanel(new BorderLayout());
+        workCard.add(leftCardsPanel, BorderLayout.WEST);
+        workCard.add(workRight, BorderLayout.CENTER);
+
+        mainCardsPanel.add(workCard, "work");
+        mainCardsPanel.add(buildSettingsCard(), "settings");
+
+        // Lớp phủ: nội dung chính ở lớp dưới (full); panel Log + rail ở lớp trên (nổi đè, không đẩy layout).
+        overlayBase = mainCardsPanel;
         logRail = new LogRail();
         logScrim = new LogScrim();
-        layered.add(mainSplit, JLayeredPane.DEFAULT_LAYER);
-        layered.add(logScrim, Integer.valueOf(50));        // màn xám mờ dưới panel, trên nội dung
+        layered.add(mainCardsPanel, JLayeredPane.DEFAULT_LAYER);
+        layered.add(logScrim, Integer.valueOf(50));
         layered.add(buildLogPanel(), JLayeredPane.PALETTE_LAYER);
-        layered.add(logRail, JLayeredPane.MODAL_LAYER);    // rail luôn nổi trên cùng
+        layered.add(logRail, JLayeredPane.MODAL_LAYER);
         layered.addComponentListener(new ComponentAdapter() {
             @Override
             public void componentResized(ComponentEvent e) {
@@ -197,9 +234,12 @@ public final class ParamStormTab {
             }
         });
 
-        root.add(buildToolbar(), BorderLayout.NORTH);
-        root.add(layered, BorderLayout.CENTER);
+        JPanel shell = new JPanel(new BorderLayout());
+        shell.add(buildNav(), BorderLayout.WEST);
+        shell.add(layered, BorderLayout.CENTER);
+        root.add(shell, BorderLayout.CENTER);
 
+        selectView("fuzz");
         refreshStats();
         log("ParamStorm ready.");
     }
@@ -337,30 +377,82 @@ public final class ParamStormTab {
     public void applyTheme() {
         api.userInterface().applyThemeToComponent(root);
         installRenderers();
+        selectView(currentView);   // tô lại nav cho đúng mục (theme vừa ghi đè màu label)
     }
 
-    // ---------------------------------------------------------------- toolbar
+    // ---------------------------------------------------------------- dashboard nav
 
-    private JPanel buildToolbar() {
-        JPanel bar = new JPanel();
-        bar.setLayout(new BoxLayout(bar, BoxLayout.X_AXIS));
-        bar.setBorder(BorderFactory.createEmptyBorder(8, 10, 8, 10));
+    /** Cột điều hướng dọc bên trái: brand + các mục Fuzz / Param Store / Settings. */
+    private JPanel buildNav() {
+        JPanel nav = new JPanel();
+        nav.setLayout(new BoxLayout(nav, BoxLayout.Y_AXIS));
+        nav.setBorder(BorderFactory.createMatteBorder(0, 0, 0, 1, Palette.BORDER));
+        nav.setPreferredSize(new Dimension(188, 0));
 
-        // Burp tắt render HTML trong JLabel, nên ghép 2 label thay vì dùng <font>.
         JLabel titlePlain = new JLabel("Param");
-        titlePlain.setFont(titlePlain.getFont().deriveFont(Font.BOLD, 13f));
+        titlePlain.setFont(titlePlain.getFont().deriveFont(Font.BOLD, 15f));
         JLabel titleAccent = new JLabel("Storm");
-        titleAccent.setFont(titleAccent.getFont().deriveFont(Font.BOLD, 13f));
+        titleAccent.setFont(titleAccent.getFont().deriveFont(Font.BOLD, 15f));
         titleAccent.setForeground(Palette.ACCENT);
+        JPanel brand = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        brand.setOpaque(false);
+        brand.setAlignmentX(Component.LEFT_ALIGNMENT);
+        brand.setMaximumSize(new Dimension(Integer.MAX_VALUE, 46));
+        brand.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(0, 0, 1, 0, Palette.LINE),
+                BorderFactory.createEmptyBorder(14, 16, 12, 16)));
+        brand.add(titlePlain);
+        brand.add(titleAccent);
+        nav.add(brand);
 
-        JPanel title = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
-        title.setOpaque(false);
-        title.add(titlePlain);
-        title.add(titleAccent);
-        title.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createMatteBorder(0, 0, 0, 1, Palette.BORDER),
-                BorderFactory.createEmptyBorder(0, 0, 0, 10)));
+        nav.add(navItem("fuzz", "Fuzz"));
+        nav.add(navItem("store", "Param Store"));
+        nav.add(navItem("settings", "Settings"));
+        return nav;
+    }
 
+    private JComponent navItem(String id, String label) {
+        JLabel item = new JLabel("  " + label);
+        item.setOpaque(true);
+        item.setFont(item.getFont().deriveFont(Font.BOLD, 13f));
+        item.setBorder(BorderFactory.createEmptyBorder(11, 16, 11, 16));
+        item.setAlignmentX(Component.LEFT_ALIGNMENT);
+        item.setMaximumSize(new Dimension(Integer.MAX_VALUE, 42));
+        item.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        item.addMouseListener(new MouseAdapter() {
+            @Override public void mouseClicked(MouseEvent e) { selectView(id); }
+        });
+        navItems.put(id, item);
+        return item;
+    }
+
+    /** Chuyển mục: tô sáng nav, đổi card nội dung + sidebar + thanh action, lọc bảng theo cờ inject. */
+    private void selectView(String id) {
+        currentView = id;
+        for (Map.Entry<String, JComponent> e : navItems.entrySet()) {
+            boolean on = e.getKey().equals(id);
+            e.getValue().setBackground(on ? Palette.ACCENT : Palette.PANEL);
+            e.getValue().setForeground(on ? Color.WHITE : Palette.TEXT);
+            e.getValue().setOpaque(on);
+        }
+        if (id.equals("settings")) {
+            mainCards.show(mainCardsPanel, "settings");
+            return;
+        }
+        mainCards.show(mainCardsPanel, "work");
+        boolean store = id.equals("store");
+        leftCards.show(leftCardsPanel, store ? "store" : "fuzz");
+        actionCards.show(actionCardsPanel, store ? "store" : "fuzz");
+        if (store) {
+            paramLibraryPanel.rebuild();
+            refreshInjectTargets();
+        }
+        filter.injectView = store;
+        applyFilter();
+    }
+
+    /** Thanh action của mục Fuzz: Start / Cancel / Clear / Only flagged + progress + thống kê. */
+    private JPanel buildFuzzActions() {
         startButton.addActionListener(e -> startFuzz());
         cancelButton.setEnabled(false);
         cancelButton.addActionListener(e -> cancelFuzz());
@@ -370,20 +462,15 @@ public final class ParamStormTab {
             onlyFlagged.setActive(filter.onlyFlagged);
             applyFilter();
         });
-
         progress.setPreferredSize(new Dimension(150, 6));
         progress.setMaximumSize(new Dimension(150, 6));
         progress.setForeground(Palette.ACCENT);
 
-        modeCombo.setToolTipText("Payload fuzz: send payloads into each param. "
-                + "Param inject: inject the collected Params into each request (mass assignment).");
-        modeCombo.setMaximumSize(new Dimension(130, 26));
-        modeCombo.addActionListener(e -> onModeChanged());
-
-        bar.add(title);
-        bar.add(Box.createHorizontalStrut(10));
-        bar.add(modeCombo);
-        bar.add(Box.createHorizontalStrut(8));
+        JPanel bar = new JPanel();
+        bar.setLayout(new BoxLayout(bar, BoxLayout.X_AXIS));
+        bar.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(0, 0, 1, 0, Palette.BORDER),
+                BorderFactory.createEmptyBorder(8, 10, 8, 10)));
         bar.add(startButton);
         bar.add(Box.createHorizontalStrut(8));
         bar.add(cancelButton);
@@ -391,10 +478,6 @@ public final class ParamStormTab {
         bar.add(clearButton);
         bar.add(Box.createHorizontalStrut(8));
         bar.add(onlyFlagged);
-        bar.add(Box.createHorizontalStrut(12));
-        settingsButton.setToolTipText("Configure threads & rate limit");
-        settingsButton.addActionListener(e -> openSettings());
-        bar.add(settingsButton);
         bar.add(Box.createHorizontalGlue());
         rateLabel.setToolTipText("Measured throughput while running");
         bar.add(rateLabel);
@@ -405,42 +488,83 @@ public final class ParamStormTab {
         return bar;
     }
 
-    // ---------------------------------------------------------------- sidebar
+    /** Thanh action của mục Param Store: Run Inject vào request đích + progress + thống kê inject. */
+    private JPanel buildInjectActions() {
+        runInjectButton.addActionListener(e -> startInjection());
+        injectCancelButton.setEnabled(false);
+        injectCancelButton.addActionListener(e -> cancelFuzz());
+        injectTargetCombo.setMaximumSize(new Dimension(320, 26));
+        injectTargetCombo.setToolTipText("Which loaded request(s) to inject the enabled params into");
+        injectProgress.setPreferredSize(new Dimension(150, 6));
+        injectProgress.setMaximumSize(new Dimension(150, 6));
+        injectProgress.setForeground(Palette.ACCENT);
+        injectStat.setForeground(Palette.DIM);
+        refreshInjectTargets();
+
+        JPanel bar = new JPanel();
+        bar.setLayout(new BoxLayout(bar, BoxLayout.X_AXIS));
+        bar.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(0, 0, 1, 0, Palette.BORDER),
+                BorderFactory.createEmptyBorder(8, 10, 8, 10)));
+        bar.add(runInjectButton);
+        bar.add(Box.createHorizontalStrut(8));
+        bar.add(injectCancelButton);
+        bar.add(Box.createHorizontalStrut(12));
+        JLabel into = new JLabel("Into:");
+        into.setForeground(Palette.DIM);
+        bar.add(into);
+        bar.add(Box.createHorizontalStrut(6));
+        bar.add(injectTargetCombo);
+        bar.add(Box.createHorizontalGlue());
+        bar.add(injectProgress);
+        bar.add(Box.createHorizontalStrut(10));
+        bar.add(injectStat);
+        return bar;
+    }
+
+    /** Nạp lại danh sách request đích cho Param Store (mục đầu = tất cả request đã nạp). */
+    private void refreshInjectTargets() {
+        String previous = injectTargetKeys.isEmpty() ? null
+                : injectTargetKeys.get(Math.max(0, injectTargetCombo.getSelectedIndex()));
+        injectTargetKeys.clear();
+        injectTargetCombo.removeAllItems();
+        injectTargetKeys.add(null);
+        injectTargetCombo.addItem("All loaded requests (" + loaded.size() + ")");
+        for (String key : loaded.keySet()) {
+            injectTargetKeys.add(key);
+            injectTargetCombo.addItem(labelFor(key));
+        }
+        int idx = previous == null ? 0 : Math.max(0, injectTargetKeys.indexOf(previous));
+        injectTargetCombo.setSelectedIndex(idx);
+    }
+
+    // ---------------------------------------------------------------- sidebar (Fuzz)
 
     private JPanel buildSidebar() {
         CardLayout cards = new CardLayout();
         JPanel content = new JPanel(cards);
         content.add(requestsPanel, "requests");
         content.add(payloadPanel, "payloads");
-        content.add(paramLibraryPanel, "params");
 
         JToggleButton requestsTab = new JToggleButton("Requests", true);
         JToggleButton payloadsTab = new JToggleButton("Payloads");
-        JToggleButton paramsTab = new JToggleButton("Params");
         ButtonGroup group = new ButtonGroup();
         group.add(requestsTab);
         group.add(payloadsTab);
-        group.add(paramsTab);
         requestsTab.addActionListener(e -> {
             cards.show(content, "requests");
-            paintTabs(requestsTab, payloadsTab, paramsTab);
+            paintTabs(requestsTab, payloadsTab);
         });
         payloadsTab.addActionListener(e -> {
             cards.show(content, "payloads");
-            paintTabs(payloadsTab, requestsTab, paramsTab);
+            paintTabs(payloadsTab, requestsTab);
         });
-        paramsTab.addActionListener(e -> {
-            paramLibraryPanel.rebuild();
-            cards.show(content, "params");
-            paintTabs(paramsTab, requestsTab, payloadsTab);
-        });
-        paintTabs(requestsTab, payloadsTab, paramsTab);
+        paintTabs(requestsTab, payloadsTab);
 
-        JPanel tabs = new JPanel(new GridLayout(1, 3));
+        JPanel tabs = new JPanel(new GridLayout(1, 2));
         tabs.setBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, Palette.BORDER));
         tabs.add(requestsTab);
         tabs.add(payloadsTab);
-        tabs.add(paramsTab);
 
         JPanel sidebar = new JPanel(new BorderLayout());
         sidebar.add(tabs, BorderLayout.NORTH);
@@ -717,6 +841,26 @@ public final class ParamStormTab {
 
         filter.preset = selectedPreset();
         applyFilter();
+        syncOobToggleFromPresets();
+    }
+
+    /**
+     * Bật preset OOB ở tab Payloads thì tự tích "Use Burp Collaborator" trong Settings; tắt hết
+     * preset OOB thì bỏ tích lại (chỉ khi chính nó được bật tự động, không đụng lựa chọn thủ công).
+     */
+    private void syncOobToggleFromPresets() {
+        boolean oobActive = !payloadStore.activeOobTemplates().isEmpty();
+        if (oobActive && !oobToggle.isSelected()) {
+            oobToggle.setSelected(true);
+            oobAutoSet = true;
+            onOobToggled();
+            log("OOB preset enabled -> Burp Collaborator auto-enabled in Settings");
+        } else if (!oobActive && oobToggle.isSelected() && oobAutoSet) {
+            oobToggle.setSelected(false);
+            oobAutoSet = false;
+            onOobToggled();
+            log("OOB preset disabled -> Burp Collaborator auto-disabled in Settings");
+        }
     }
 
     private void onRequestSelected(String key) {
@@ -821,6 +965,7 @@ public final class ParamStormTab {
             payloadPanel.refreshTotals();
             requestsPanel.refreshCounts();
             paramLibraryPanel.rebuild();
+            refreshInjectTargets();
         });
     }
 
@@ -850,11 +995,12 @@ public final class ParamStormTab {
                     List.of(preview.isBlank() ? "<selection>" : preview)));
             payloadPanel.refreshTotals();
             requestsPanel.refreshCounts();
+            refreshInjectTargets();
         });
     }
 
-    /** Hộp thoại Settings: cấu hình Threads (concurrency) và Rate limit (req/s). */
-    private void openSettings() {
+    /** Mục Settings (nav): cấu hình Threads (concurrency), Rate limit (req/s) và OOB. */
+    private JPanel buildSettingsCard() {
         threadSpinner.setPreferredSize(new Dimension(80, 26));
         rateSpinner.setPreferredSize(new Dimension(80, 26));
         latencySpinner.setPreferredSize(new Dimension(80, 26));
@@ -926,7 +1072,7 @@ public final class ParamStormTab {
         g.gridy = 9;
         form.add(oobHint, g);
 
-        // live estimate wiring
+        // live estimate wiring (gắn một lần, panel sống suốt phiên)
         Runnable recompute = () -> {
             rateSpinner.setEnabled(!unlimitedToggle.isSelected());
             estimate.setText("Estimated throughput: ~" + estimatedThroughput() + " req/s");
@@ -938,13 +1084,20 @@ public final class ParamStormTab {
         unlimitedToggle.addActionListener(e -> recompute.run());
         recompute.run();
 
-        api.userInterface().applyThemeToComponent(form);
-        JOptionPane.showMessageDialog(root, form, "ParamStorm - Scan Settings", JOptionPane.PLAIN_MESSAGE);
+        JLabel header = new JLabel("Settings");
+        header.setFont(header.getFont().deriveFont(Font.BOLD, 14f));
+        header.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(0, 0, 1, 0, Palette.BORDER),
+                BorderFactory.createEmptyBorder(10, 14, 10, 14)));
 
-        // gỡ listener để lần mở sau không bị chồng
-        threadSpinner.removeChangeListener(cl);
-        rateSpinner.removeChangeListener(cl);
-        latencySpinner.removeChangeListener(cl);
+        JPanel wrap = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        wrap.setBorder(BorderFactory.createEmptyBorder(12, 10, 12, 12));
+        wrap.add(form);
+
+        JPanel card = new JPanel(new BorderLayout());
+        card.add(header, BorderLayout.NORTH);
+        card.add(wrap, BorderLayout.CENTER);
+        return card;
     }
 
     /** Create the engine using the threads + rate the user set in Settings. */
@@ -1177,6 +1330,7 @@ public final class ParamStormTab {
         selectionPoints.remove(key);
         tableModel.removeByRequestKey(key);
         payloadPanel.refreshTotals();
+        refreshInjectTargets();
         refreshStats();
     }
 
@@ -1273,20 +1427,7 @@ public final class ParamStormTab {
         api.organizer().sendToOrganizer(pair);
     }
 
-    private boolean injectMode() {
-        return modeCombo.getSelectedIndex() == 1;
-    }
-
-    private String startButtonLabel() {
-        return injectMode() ? "Start Inject" : "Start Fuzz";
-    }
-
-    /** Đổi chế độ Payload fuzz / Param inject: chỉ cập nhật nhãn nút Start. */
-    private void onModeChanged() {
-        startButton.setText(startButtonLabel());
-    }
-
-    /** Gom lại param từ mọi request đang nạp (nút "Collect from loaded" ở tab Params). */
+    /** Gom lại param từ mọi request đang nạp (nút "Collect from loaded" ở mục Param Store). */
     private void collectParamsFromLoaded() {
         for (HttpRequestResponse rr : loaded.values()) {
             paramLibrary.collectFrom(RequestParts.parse(rr.request().toString()));
@@ -1297,11 +1438,6 @@ public final class ParamStormTab {
     }
 
     private void startFuzz() {
-        if (injectMode()) {
-            startInjection();
-            return;
-        }
-
         // Auto-recognize: if the editor has §...§ markers, fuzz those exact positions instead.
         if (currentService != null
                 && MarkerParser.hasMarkers(requestEditor.getRequest().toString())) {
@@ -1401,7 +1537,7 @@ public final class ParamStormTab {
                 SwingUtilities.invokeLater(() -> {
                     progress.setValue(wasCancelled ? progress.getValue() : 100);
                     startButton.setEnabled(true);
-                    startButton.setText(startButtonLabel());
+                    startButton.setText("Start Fuzz");
                     cancelButton.setEnabled(false);
                     if (oob != null) {
                         startOobPolling(oob);
@@ -1417,19 +1553,27 @@ public final class ParamStormTab {
      * làm server phản ứng khác — dấu hiệu mass assignment / hidden param.
      */
     private void startInjection() {
-        List<RequestsPanel.Entry> selected = requestsPanel.includedEntries();
+        // Request đích: mục đầu của combo (key null) = tất cả request đã nạp; còn lại = đúng 1 request.
+        String targetKey = injectTargetKeys.isEmpty() ? null
+                : injectTargetKeys.get(Math.max(0, injectTargetCombo.getSelectedIndex()));
+        List<String> keys = new ArrayList<>();
+        if (targetKey == null) {
+            keys.addAll(loaded.keySet());
+        } else if (loaded.containsKey(targetKey)) {
+            keys.add(targetKey);
+        }
         List<ParamLibrary.Entry> params = paramLibrary.enabledEntries();
 
-        if (selected.isEmpty()) {
+        if (keys.isEmpty()) {
             JOptionPane.showMessageDialog(root,
                     "No request to inject into.\n"
-                            + "Send a request to ParamStorm and tick it in the Requests tab.",
+                            + "Send a request to ParamStorm first (Requests tab in the Fuzz view).",
                     "ParamStorm", JOptionPane.WARNING_MESSAGE);
             return;
         }
         if (params.isEmpty()) {
             JOptionPane.showMessageDialog(root,
-                    "No params enabled in the Params tab.\n"
+                    "No params enabled in the Param Store.\n"
                             + "Load requests (their params are collected automatically),\n"
                             + "or add param names, then tick the ones to inject.",
                     "ParamStorm", JOptionPane.WARNING_MESSAGE);
@@ -1440,40 +1584,41 @@ public final class ParamStormTab {
                 .map(e -> new FuzzEngine.Probe(e.name(), e.probeValue(INJECT_CANARY)))
                 .toList();
 
-        startButton.setEnabled(false);
-        startButton.setText("Injecting...");
-        cancelButton.setEnabled(true);
-        progress.setValue(0);
+        runInjectButton.setEnabled(false);
+        runInjectButton.setText("Injecting...");
+        injectCancelButton.setEnabled(true);
+        injectProgress.setValue(0);
         fuzzStartMs = System.currentTimeMillis();
-        log("Start inject: " + selected.size() + " request(s), " + probes.size() + " param(s)");
+        log("Start inject: " + keys.size() + " request(s), " + probes.size() + " param(s)");
 
         new Thread(() -> {
             boolean cancelled = false;
             try {
                 FuzzEngine engine = newEngine();
                 runningEngine = engine;
-                int overallTotal = Math.max(selected.size() * probes.size(), 1);
+                int overallTotal = Math.max(keys.size() * probes.size(), 1);
                 int[] overallDone = {0};
 
-                for (RequestsPanel.Entry entry : selected) {
+                for (String key : keys) {
                     if (engine.isCancelled()) {
                         break;
                     }
-                    HttpRequestResponse rr = loaded.get(entry.key());
-                    engine.runInjection(entry.key(), rr.request().toString(), rr.httpService(), probes,
+                    HttpRequestResponse rr = loaded.get(key);
+                    engine.runInjection(key, rr.request().toString(), rr.httpService(), probes,
                             result -> SwingUtilities.invokeLater(() -> {
                                 tableModel.add(result);
                                 refreshStats();
+                                refreshInjectStat();
                             }),
                             (done, total) -> {
                                 int pct = (int) (100.0 * (++overallDone[0]) / overallTotal);
-                                SwingUtilities.invokeLater(() -> progress.setValue(Math.min(pct, 100)));
+                                SwingUtilities.invokeLater(() -> injectProgress.setValue(Math.min(pct, 100)));
                                 showLiveRate(overallDone[0]);
                             });
                     SwingUtilities.invokeLater(() -> {
                         tableModel.refreshFlags();
                         refreshStats();
-                        requestsPanel.refreshCounts();
+                        refreshInjectStat();
                     });
                 }
                 cancelled = engine.isCancelled();
@@ -1484,13 +1629,32 @@ public final class ParamStormTab {
                 runningEngine = null;
                 boolean wasCancelled = cancelled;
                 SwingUtilities.invokeLater(() -> {
-                    progress.setValue(wasCancelled ? progress.getValue() : 100);
-                    startButton.setEnabled(true);
-                    startButton.setText(startButtonLabel());
-                    cancelButton.setEnabled(false);
+                    injectProgress.setValue(wasCancelled ? injectProgress.getValue() : 100);
+                    runInjectButton.setEnabled(true);
+                    runInjectButton.setText("Run Inject");
+                    injectCancelButton.setEnabled(false);
                 });
             }
         }, "paramstorm-inject").start();
+    }
+
+    /** Thống kê riêng cho mục Param Store: đếm trên các kết quả inject. */
+    private void refreshInjectStat() {
+        int done = 0;
+        int hit = 0;
+        int out = 0;
+        for (FuzzResult r : tableModel.rows()) {
+            if (!r.isInject()) {
+                continue;
+            }
+            done++;
+            switch (r.flag()) {
+                case HIT -> hit++;
+                case OUTLIER -> out++;
+                default -> { }
+            }
+        }
+        injectStat.setText("Done: " + done + "  ·  " + hit + " hit  ·  " + out + " outlier");
     }
 
     private void cancelFuzz() {
@@ -1499,6 +1663,7 @@ public final class ParamStormTab {
             engine.cancel();
         }
         cancelButton.setEnabled(false);
+        injectCancelButton.setEnabled(false);
     }
 
     /**
@@ -1780,9 +1945,17 @@ public final class ParamStormTab {
         boolean onlyFlagged;
         Flag flag;                 // null = mọi flag
         boolean uniqueLength;      // true = chỉ giữ 1 row cho mỗi Length khác nhau
+        boolean injectView;        // true = mục Param Store (chỉ kết quả inject); false = Fuzz
 
         RowFilter<ResultsTableModel, Integer> toRowFilter() {
             List<RowFilter<ResultsTableModel, Integer>> active = new ArrayList<>();
+            // Luôn tách kết quả theo mục đang xem: Fuzz chỉ thấy kết quả fuzz, Param Store chỉ thấy inject.
+            active.add(new RowFilter<>() {
+                @Override
+                public boolean include(Entry<? extends ResultsTableModel, ? extends Integer> entry) {
+                    return tableModel.rowAt(entry.getIdentifier()).isInject() == injectView;
+                }
+            });
             if (requestKey != null) {
                 active.add(new RowFilter<>() {
                     @Override

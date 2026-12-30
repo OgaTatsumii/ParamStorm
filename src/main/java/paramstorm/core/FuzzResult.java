@@ -16,6 +16,7 @@ public final class FuzzResult {
     private boolean outlier;
     private boolean reflected;           // payload phản chiếu trong response -> khả năng XSS
     private boolean oob;                 // có interaction Collaborator -> OOB
+    private boolean inject;              // kết quả của Param Store (bơm param) thay vì Payload fuzz
     private String rawRequest = "";     // raw request đã bắn, để xem trong viewer
     private String rawResponse = "";    // raw response nhận về, để xem trong viewer
     private double lengthDeltaPercent;  // % lệch độ dài so với baseline (có dấu)
@@ -56,6 +57,8 @@ public final class FuzzResult {
     public void setReflected(boolean v) { this.reflected = v; }
     public boolean isOob() { return oob; }
     public void setOob(boolean v) { this.oob = v; }
+    public boolean isInject() { return inject; }
+    public void setInject(boolean v) { this.inject = v; }
 
     public Flag flag() {
         if (oob) {

@@ -185,6 +185,7 @@ public final class FuzzEngine {
             }
             try {
                 FuzzResult r = f.get();
+                r.setInject(true);
                 analyzer.markBaselineDiff(baseline, r);
                 group.add(r);
                 onResult.accept(r);
