@@ -31,8 +31,6 @@ import javax.swing.table.TableColumn;
 import javax.swing.table.TableRowSorter;
 import java.awt.*;
 import java.awt.event.ActionEvent;
-import java.awt.event.ComponentAdapter;
-import java.awt.event.ComponentEvent;
 import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
@@ -75,7 +73,11 @@ public final class ParamStormTab {
     private final JTextArea logArea = new JTextArea();
     private final JPanel logPanel = new JPanel(new BorderLayout());
     /** Lớp phủ: nội dung chính nằm dưới, panel Log + rail nổi đè lên trên (không đẩy co layout). */
-    private final JLayeredPane layered = new JLayeredPane();
+    /** doLayout() chạy đồng bộ mỗi lần validate -> căn lại overlay ngay khi nav đổi bề rộng
+     *  (không chờ componentResized nên không còn khoảng trống/giật khi thu-mở Dashboard). */
+    private final JLayeredPane layered = new JLayeredPane() {
+        @Override public void doLayout() { relayoutOverlay(); }
+    };
     private Component overlayBase;
     private LogRail logRail;
     private LogScrim logScrim;
@@ -233,12 +235,7 @@ public final class ParamStormTab {
         layered.add(logScrim, Integer.valueOf(50));
         layered.add(buildLogPanel(), JLayeredPane.PALETTE_LAYER);
         layered.add(logRail, JLayeredPane.MODAL_LAYER);
-        layered.addComponentListener(new ComponentAdapter() {
-            @Override
-            public void componentResized(ComponentEvent e) {
-                relayoutOverlay();
-            }
-        });
+        // Căn overlay nằm trong layered.doLayout() (ghi đè ở field) nên chạy đồng bộ mỗi lần validate.
 
         JPanel shell = new JPanel(new BorderLayout());
         shell.add(buildNav(), BorderLayout.WEST);
@@ -465,8 +462,16 @@ public final class ParamStormTab {
             item.setHorizontalAlignment(collapsed ? SwingConstants.CENTER : SwingConstants.LEFT);
             item.setBorder(BorderFactory.createEmptyBorder(11, collapsed ? 0 : 16, 11, collapsed ? 0 : 16));
         }
-        navPanel.revalidate();
-        navPanel.repaint();
+        // Revalidate từ gốc để BorderLayout của shell giãn 'layered' ngay trong lần layout này;
+        // layered.doLayout() căn lại overlay đồng bộ nên nội dung phải không chừa khoảng trống.
+        Container parent = navPanel.getParent();
+        if (parent != null) {
+            parent.revalidate();
+            parent.repaint();
+        } else {
+            navPanel.revalidate();
+            navPanel.repaint();
+        }
     }
 
     /** Chuyển mục: tô sáng nav, đổi card nội dung + sidebar + thanh action, lọc bảng theo cờ inject. */
